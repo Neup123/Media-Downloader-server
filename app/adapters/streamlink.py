@@ -111,6 +111,8 @@ async def validate_recording(path: Path) -> Path:
     finally:
         await terminate_preview_process(process)
     result = path.with_suffix(suffix)
+    if result == path:
+        return path
     if result.exists():
         raise RuntimeError("Recording output already exists")
     path.rename(result)

@@ -119,6 +119,18 @@ export const ENGINE_REGISTRY = {
     "defaults": {
       "quality": "best"
     }
+  },
+  "n-m3u8dl-re": {
+    "label": "N_m3u8DL-RE",
+    "role": "Raw HLS and DASH manifest downloads",
+    "priority": "P2",
+    "available": true,
+    "title": "Stream manifests",
+    "purpose": "Merge public HLS or DASH streams into one media file",
+    "defaults": {
+      "quality": "best",
+      "container": "original"
+    }
   }
 } as const;
 

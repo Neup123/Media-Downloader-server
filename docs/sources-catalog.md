@@ -111,3 +111,11 @@ These services generally deliver their main catalog through DRM-protected stream
 - [DAZN](https://www.dazn.com/) — DRM-encrypted streaming (sports).
 - [Spotify](https://open.spotify.com/) — the audio itself is DRM-encrypted. Tools that claim to "download from Spotify" actually match the tracks on YouTube — and YouTube is downloadable directly (category 1).
 - [Apple Music](https://music.apple.com/) — DRM-encrypted audio (FairPlay).
+
+## Raw stream manifests (candidate #161)
+
+N_m3u8DL-RE accepts direct public HTTP(S) URLs whose URL path ends in
+`.m3u8` or `.mpd`. The pinned CLI is not a webpage extractor. It is
+installed in the candidate image but disabled by default until the acceptance
+and native UI/provider integration are complete. No credentials or decryption
+keys are passed to this adapter. See [raw manifest integration](raw-manifest-integration.md).

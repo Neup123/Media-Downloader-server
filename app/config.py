@@ -21,7 +21,7 @@ class Settings:
     # and playlist jobs can opt into a larger bounded deadline.
     job_timeout_seconds: int = 86400
     max_concurrent_per_engine: dict[str, int] = field(
-        default_factory=lambda: {"yt-dlp": 1, "aria2c": 1, "gallery-dl": 1, "generic": 1, "you-get": 1, "svtplay-dl": 1, "get-sauce": 1}
+        default_factory=lambda: {"yt-dlp": 1, "aria2c": 1, "gallery-dl": 1, "generic": 1, "you-get": 1, "svtplay-dl": 1, "get-sauce": 1, "n-m3u8dl-re": 1}
     )
 
     @classmethod
@@ -48,6 +48,7 @@ class Settings:
                 "you-get": max(1, min(8, int(os.getenv("MAX_CONCURRENT_YOU_GET", "1")))),
                 "svtplay-dl": max(1, min(8, int(os.getenv("MAX_CONCURRENT_SVTPLAY_DL", "1")))),
                 "get-sauce": max(1, min(8, int(os.getenv("MAX_CONCURRENT_GET_SAUCE", "1")))),
+                "n-m3u8dl-re": max(1, min(8, int(os.getenv("MAX_CONCURRENT_RAW_MANIFEST", "1")))),
             },
         )
 
