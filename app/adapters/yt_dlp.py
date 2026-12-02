@@ -8,7 +8,7 @@ from typing import Any, Awaitable, Callable
 from app.adapters.process_env import downloader_environment
 from app.adapters.common_cli import _output_files
 from app.engine_failures import EngineFailure, EngineFailureKind, classify_cli_error
-from app.cookies import materialize_cookie_file
+from app.cookies import cookie_source_path, materialize_cookie_file
 from app.security import validate_extra_args
 
 ProgressCallback = Callable[[dict[str, Any]], Awaitable[None]]
@@ -134,12 +134,7 @@ async def run_ytdlp(
     cookie_name = overrides.get("cookies_file") or global_settings.get("cookies_file")
     cookie_source: Path | None = None
     if cookie_name:
-        if not isinstance(cookie_name, str) or Path(cookie_name).name != cookie_name or cookie_name in {".", ".."}:
-            raise ValueError("cookies_file must be a filename inside the service cookies directory")
-        cookie_path = (cookie_dir / cookie_name).resolve()
-        if cookie_path.parent != cookie_dir.resolve() or not cookie_path.is_file():
-            raise ValueError("The selected cookies file does not exist in the service cookies directory")
-        cookie_source = cookie_path
+        cookie_source = cookie_source_path(cookie_dir, cookie_name)
     context = materialize_cookie_file(cookie_source, workdir, encryption_key) if cookie_source else nullcontext(None)
     with context as decrypted:
         if decrypted is not None:

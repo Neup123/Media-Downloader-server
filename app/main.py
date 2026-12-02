@@ -31,6 +31,7 @@ from app.completion import load_completed_files
 from app.config import Settings
 from app.cookies import (
     store_cookie_file, provided_cookie_dir, provided_hostname, validate_provided_cookie_export,
+    require_real_cookie_directory,
 )
 from app.version import product_version
 from app.discovery import PreviewError, inspect_ytdlp
@@ -297,7 +298,10 @@ def create_app(settings: Settings | None = None, start_worker: bool = True) -> F
 
     @app.get("/api/v1/cookies", response_model=list[CookieFileOut], tags=["engines"])
     def list_cookie_files(_: bool = Depends(authenticate)):
-        cookie_dir = config.data_dir / "cookies"
+        try:
+            cookie_dir = require_real_cookie_directory(config.data_dir / "cookies")
+        except ValueError as exc:
+            raise HTTPException(status_code=422, detail=str(exc)) from exc
         cookie_dir.mkdir(parents=True, exist_ok=True)
         return [
             {"filename": p.name, "size_bytes": p.stat().st_size}
@@ -328,8 +332,11 @@ def create_app(settings: Settings | None = None, start_worker: bool = True) -> F
     def delete_cookie_file(filename: str, _: bool = Depends(authenticate)):
         if Path(filename).name != filename or filename in {".", ".."}:
             raise HTTPException(status_code=422, detail="Invalid cookie filename")
-        target = config.data_dir / "cookies" / filename
-        if not target.is_file():
+        try:
+            target = require_real_cookie_directory(config.data_dir / "cookies") / filename
+        except ValueError as exc:
+            raise HTTPException(status_code=422, detail=str(exc)) from exc
+        if target.is_symlink() or not target.is_file():
             raise HTTPException(status_code=404, detail="Cookie file not found")
         target.unlink()
         return {"deleted": True, "filename": filename}

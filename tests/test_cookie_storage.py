@@ -71,3 +71,31 @@ def test_cookie_directory_symlink_is_refused(settings, client, auth_headers):
     assert response.status_code == 422
     assert "must not be a symlink" in response.text
     assert not list(other.iterdir())
+
+
+
+def test_redirected_cookie_directory_cannot_list_or_delete_external_file(settings, client, auth_headers):
+    cookie_dir = settings.data_dir / "cookies"
+    cookie_dir.rmdir()
+    outside = settings.data_dir / "unrelated"
+    outside.mkdir()
+    target = outside / "session.txt"
+    target.write_bytes(b"synthetic outside file")
+    cookie_dir.symlink_to(outside, target_is_directory=True)
+
+    listing = client.get("/api/v1/cookies", headers=auth_headers)
+    assert listing.status_code == 422
+    assert "session.txt" not in listing.text
+    deleted = client.delete("/api/v1/cookies/session.txt", headers=auth_headers)
+    assert deleted.status_code == 422
+    assert target.read_bytes() == b"synthetic outside file"
+
+
+def test_delete_cookie_symlink_does_not_follow_or_remove_it(settings, client, auth_headers):
+    outside = settings.data_dir / "unrelated.txt"
+    outside.write_bytes(b"synthetic outside file")
+    link = settings.data_dir / "cookies" / "session.txt"
+    link.symlink_to(outside)
+    response = client.delete("/api/v1/cookies/session.txt", headers=auth_headers)
+    assert response.status_code == 404
+    assert link.is_symlink() and outside.read_bytes() == b"synthetic outside file"
