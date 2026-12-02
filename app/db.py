@@ -44,6 +44,18 @@ class Job(Base):
     finished_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
 
 
+class CookieAuthRejection(Base):
+    """Immutable negative evidence for one encrypted cookie generation.
+
+    Absence of evidence is untested, not valid. Re-upload creates a different
+    encrypted fingerprint, so an older job cannot invalidate a replacement.
+    """
+    __tablename__ = "cookie_auth_rejections"
+
+    filename: Mapped[str] = mapped_column(String(255), primary_key=True)
+    fingerprint: Mapped[str] = mapped_column(String(64), primary_key=True)
+
+
 class EngineSetting(Base):
     __tablename__ = "engine_settings"
 

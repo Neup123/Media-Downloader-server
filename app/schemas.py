@@ -304,12 +304,18 @@ class EngineSettingsOut(BaseModel):
     settings: dict[str, Any]
 
 
-class CookieFileOut(BaseModel):
+class CookieFileMetadata(BaseModel):
     filename: str
     size_bytes: int = Field(ge=0)
 
 
-class CookieUploadedOut(CookieFileOut):
+class CookieFileOut(CookieFileMetadata):
+    # Absent means untested, never valid. Negative evidence belongs to the
+    # exact encrypted generation currently stored, not just its filename.
+    authentication_status: Literal["expired_or_invalid"] | None = None
+
+
+class CookieUploadedOut(CookieFileMetadata):
     stored: bool
 
 
