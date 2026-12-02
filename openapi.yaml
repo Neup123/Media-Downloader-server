@@ -848,13 +848,13 @@ paths:
         schema: { type: string, format: uuid }
     post:
       operationId: stopRecording
-      summary: Request graceful finalization of a standalone Streamlink recording
+      summary: Request graceful finalization of an active Streamlink recording
       tags: [jobs]
       responses:
         '200': { description: Stop requested (not yet delivered), content: { application/json: { schema: { $ref: '#/components/schemas/JobOut' } } } }
         '401': { $ref: '#/components/responses/Unauthorized' }
         '404': { description: Job not found }
-        '409': { description: Job is not an active standalone recording }
+        '409': { description: Job is not an active recording }
   /jobs/{job_id}/pause:
     parameters:
       - name: job_id
@@ -1075,6 +1075,7 @@ components:
         title: { type: string }
         id: { type: string }
         extractor: { type: string }
+        recording_engine: { type: [string, 'null'], enum: [streamlink, null], description: Present only for an enabled recording engine and a positively identified live provider page. }
         kind: { type: string, enum: [playlist, video] }
         entry_count: { type: [integer, 'null'], minimum: 0 }
         entries: { type: array, items: { $ref: '#/components/schemas/PreviewEntryOut' } }
