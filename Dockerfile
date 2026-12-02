@@ -28,6 +28,24 @@ RUN apt-get update \
     && mkdir -p /app /data \
     && chown -R downloader:downloader /app /data
 
+# Beta-only upstream: verified immutable assets for both supported Linux architectures.
+ARG N_M3U8DL_RE_VERSION=v0.6.0-beta
+ARG TARGETARCH
+RUN set -eu; \
+    case "$TARGETARCH" in \
+      amd64) arch=x64; digest=2ebcd450594a08c0de0bcd502a80c5d3f89a702a0fa6604199527bb8d6eee4db ;; \
+      arm64) arch=arm64; digest=17f3c2c2372cbb859bf42e77bf59f7a049e5642fc4f6d234195e70bbea178299 ;; \
+      *) echo "Unsupported manifest engine architecture" >&2; exit 1 ;; \
+    esac; \
+    tmp="$(mktemp -d)"; \
+    curl --fail --silent --show-error --location \
+      "https://github.com/nilaoda/N_m3u8DL-RE/releases/download/${N_M3U8DL_RE_VERSION}/N_m3u8DL-RE_${N_M3U8DL_RE_VERSION}_linux-${arch}_20260629.tar.gz" -o "$tmp/release.tar.gz"; \
+    printf '%s  %s\n' "$digest" "$tmp/release.tar.gz" | sha256sum --check; \
+    tar -xzf "$tmp/release.tar.gz" -C "$tmp"; \
+    binary="$(find "$tmp" -type f -name N_m3u8DL-RE)"; \
+    test -f "$binary"; install -m 755 "$binary" /usr/local/bin/N_m3u8DL-RE; \
+    rm -rf "$tmp"; N_m3u8DL-RE --version
+
 WORKDIR /app
 COPY requirements.txt ./requirements.txt
 RUN pip install --no-cache-dir --upgrade pip \

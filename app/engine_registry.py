@@ -8,6 +8,7 @@ from __future__ import annotations
 
 from typing import Any
 from app.adapters.get_sauce import DEFAULTS as GET_SAUCE_DEFAULTS
+from app.adapters.raw_manifest import DEFAULTS as RAW_MANIFEST_DEFAULTS, QUALITIES, CONTAINERS
 
 def field(key: str, label: str, category: str, kind: str = "text", description: str = "", **extra: Any) -> dict[str, Any]:
     return {
@@ -181,6 +182,20 @@ ENGINE_REGISTRY: dict[str, dict[str, Any]] = {
         "defaults": {"quality": "best"},
         "fields": [
             field("quality", "Stream quality", "Quality", "text", "best, worst, or a resolution such as 720p"),
+        ],
+    },
+    "n-m3u8dl-re": {
+        "label": "N_m3u8DL-RE",
+        "role": "Raw HLS and DASH manifest downloads",
+        "priority": "P2",
+        "available": True,
+        "default_enabled": False,
+        "title": "Stream manifests",
+        "purpose": "Merge public HLS or DASH streams into one media file",
+        "defaults": RAW_MANIFEST_DEFAULTS,
+        "fields": [
+            field("quality", "Stream quality", "Quality", "enum", choices=list(QUALITIES)),
+            field("container", "Output container", "Files", "enum", choices=list(CONTAINERS)),
         ],
     },
 }
