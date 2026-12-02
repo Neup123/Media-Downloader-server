@@ -74,3 +74,14 @@ def test_ci_follows_real_http_redirect_into_denied_ip_without_external_site():
     assert "followed redirect into denied IPv4 destination" in scripts
     assert "169.254.169.254 10.0.0.1 192.168.0.1 127.0.0.2" in scripts
     assert scripts.index('[[ "$location" !=') < scripts.index("--location --silent")
+
+
+def test_kernel_acceptance_runs_for_guard_changes_before_integration_merge():
+    workflow = yaml.load(
+        (ROOT / ".github/workflows/egress-guard-e2e.yml").read_text(),
+        Loader=yaml.BaseLoader,
+    )
+    trigger = workflow["on"]["pull_request"]
+    assert set(trigger["branches"]) >= {"main", "integration"}
+    assert "scripts/guarded_host_acceptance.py" in trigger["paths"]
+    assert "tests/test_guarded_host_acceptance.py" in trigger["paths"]
