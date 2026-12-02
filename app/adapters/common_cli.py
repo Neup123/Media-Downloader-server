@@ -77,6 +77,7 @@ async def run_cli(
     on_log: LogCallback,
     is_cancelled: CancelCallback,
     is_stopped: CancelCallback | None = None,
+    log_cli_output: bool = True,
 ) -> list[Path]:
     """Run a CLI and return files only on success.
 
@@ -129,7 +130,8 @@ async def run_cli(
                 category = classify_cli_error(line)
                 if category is not None:
                     failure_kind = category
-                await on_log(_redact(line))
+                if log_cli_output:
+                    await on_log(_redact(line))
             files = _output_files(workdir)
             downloaded = sum(path.stat().st_size for path in files if path.exists())
             await on_progress({

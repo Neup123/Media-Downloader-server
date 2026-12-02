@@ -45,3 +45,25 @@ playable bytes and proceeds through verified delivery; Cancel discards
 unverified output. The installed binary alone is not evidence that an engine
 is enabled or a public provider is supported. Public source detection and Live labels must be wired in
 the native and standalone flows without duplicating the engine.
+
+## Native integration candidate
+
+The existing opt-in engine policy remains off by default. A positive single-video
+yt-dlp preview may advertise `recording_engine: streamlink` only for matching
+Twitch/YouTube live-page URLs and extractor identity. No offer on disabled
+policy, unknown metadata, VOD, playlist, mismatched extractor, or arbitrary
+hostname. The trusted API can explicitly admit owner-scoped recordings on
+these provider page shapes, with ordinary encrypted per-user delivery and
+the existing Stop command. The source may cease to be live after preview;
+the offer is not an assertion that recording will succeed.
+
+The existing cookie vault and execution-time administrator fallback supply
+domain/path-scoped Netscape jars via Streamlink 8.6.3's
+`--http-cookies-file`, rather than the global `--http-cookie` option.
+No raw Streamlink CLI output is retained; the shared runner still classifies
+explicit error markers. The existing cookie materializer handles generation
+specific rejection and temporary-file cleanup. This does not establish that
+a given provider supports cookie authentication, that a plugin can obtain a
+required token with the web browser disabled, or that a public stream can be
+recorded in production. Provider-specific authentication and real live
+provider acceptance remain separate gates. No default-policy change.

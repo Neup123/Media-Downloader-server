@@ -344,7 +344,7 @@ class JobWorker:
             # or return the administrator's filename in the job.
             cookie_dir = self.settings.data_dir / "cookies"
             if (not existing_files and owner_id is not None
-                    and engine in {"yt-dlp", "gallery-dl", "you-get"}
+                    and engine in {"yt-dlp", "gallery-dl", "you-get", "streamlink"}
                     and not overrides.get("cookies_file") and "gallery_items" not in overrides and "gallery_item_ids" not in overrides):
                 provided = provided_cookie_for_url(self.settings.data_dir, url)
                 if provided is not None:
@@ -406,6 +406,8 @@ class JobWorker:
                         quality=overrides.get("quality", global_settings["quality"]),
                         on_progress=on_progress, on_log=on_log, is_cancelled=is_cancelled,
                         is_stopped=is_stopped,
+                        cookie_dir=cookie_dir, cookies_file=overrides.get("cookies_file"),
+                        encryption_key=self.settings.encryption_key,
                     )
                 elif engine == "aria2c":
                     files = await self.get_aria2().download(

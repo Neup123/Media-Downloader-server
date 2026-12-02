@@ -26,6 +26,7 @@ from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
 from app.adapters.aria2 import Aria2Rpc
+from app.adapters.streamlink import live_page_provider, recording_offer
 from app.adapters.process_env import downloader_environment
 from app.completion import load_completed_files
 from app.config import Settings
@@ -157,7 +158,11 @@ def create_app(settings: Settings | None = None, start_worker: bool = True) -> F
             if not allow_private:
                 await asyncio.to_thread(preflight_source_dns, url)
             inspect = inspect_gallery_dl if payload.engine == "gallery-dl" else inspect_ytdlp
-            return await inspect(url, max_entries=payload.max_entries, offset=payload.offset)
+            result = await inspect(url, max_entries=payload.max_entries, offset=payload.offset)
+            if (payload.engine == "yt-dlp" and payload.offset == 0
+                    and engine_permitted(session, "streamlink") and recording_offer(url, result)):
+                result["recording_engine"] = "streamlink"
+            return result
         except SourceResolutionError as exc:
             detail, code = str(exc), "could_not_check"
         except (UnsafeUrlError, ValueError) as exc:
@@ -764,7 +769,7 @@ def create_app(settings: Settings | None = None, start_worker: bool = True) -> F
             raise HTTPException(status_code=404, detail="Job not found")
         job = request_recording_stop(session, job_id)
         if job is None:
-            raise HTTPException(status_code=409, detail="Only active standalone Streamlink recordings can be stopped")
+            raise HTTPException(status_code=409, detail="Only active Streamlink recordings can be stopped")
         return job_to_dict(job, session)
 
     @app.post("/api/v1/jobs/{job_id}/pause", response_model=JobOut, tags=["jobs"])
@@ -972,6 +977,11 @@ def validate_engine_settings(engine: str, values: dict, partial: bool = False) -
         from app.adapters.streamlink import QUALITY
         if "quality" in values and (not isinstance(values["quality"], str) or not QUALITY.fullmatch(values["quality"])):
             raise ValueError("Invalid Streamlink quality")
+        if "cookies_file" in values:
+            name = values["cookies_file"]
+            if (not isinstance(name, str) or len(name) > 512
+                    or (name and (Path(name).name != name or name in {".", ".."} or "\\\\" in name))):
+                raise ValueError("cookies_file must be a filename inside the service cookies directory")
         return dict(values)
     if engine == "get-sauce":
         from app.adapters.get_sauce import effective_settings
@@ -1142,8 +1152,11 @@ def build_job(payload: JobCreate, session: Session, config: Settings) -> Job:
     engine = _resolve_job_engine(payload.url, payload.engine, session, preset)
     if not engine_permitted(session, engine):
         raise HTTPException(status_code=422, detail="Selected engine is disabled")
-    if engine == "streamlink" and (payload.owner_id is not None or payload.engine != "streamlink"):
-        raise HTTPException(status_code=422, detail="Streamlink currently requires explicit standalone recording submission")
+    if engine == "streamlink":
+        if payload.engine != "streamlink":
+            raise HTTPException(status_code=422, detail="Streamlink requires an explicit recording submission")
+        if payload.owner_id is not None and not live_page_provider(payload.url):
+            raise HTTPException(status_code=422, detail="This recording source is not available for per-user downloads")
     if preset is not None and preset.engine != engine:
         raise HTTPException(
             status_code=422,
