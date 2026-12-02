@@ -980,7 +980,7 @@ def validate_engine_settings(engine: str, values: dict, partial: bool = False) -
         if "cookies_file" in values:
             name = values["cookies_file"]
             if (not isinstance(name, str) or len(name) > 512
-                    or (name and (Path(name).name != name or name in {".", ".."} or "\\\\" in name))):
+                    or (name and (Path(name).name != name or name in {".", ".."} or "\\" in name))):
                 raise ValueError("cookies_file must be a filename inside the service cookies directory")
         return dict(values)
     if engine == "get-sauce":
