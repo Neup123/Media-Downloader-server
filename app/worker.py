@@ -8,6 +8,7 @@ from pathlib import Path
 from typing import Any
 
 from sqlalchemy import select
+from sqlalchemy.exc import SQLAlchemyError, IntegrityError
 
 from app.adapters.aria2 import Aria2Rpc
 from app.adapters.gallery_dl import run_gallery_dl
@@ -19,13 +20,13 @@ from app.adapters.yt_dlp import run_ytdlp
 from app.adapters.streamlink import run_streamlink
 from app.completion import WorkspaceRecoveryState, inspect_workspace_recovery, save_completed_files
 from app.config import Settings
-from app.db import EngineSetting, Job, append_log, get_queued_jobs, utcnow
+from app.db import CookieAuthRejection, EngineSetting, Job, append_log, get_queued_jobs, utcnow
 from app.job_states import JobStatus, TERMINAL_STATUSES, ACTIVE_STATUSES, ENGINE_PROGRESS_STATUSES, InvalidJobTransition, transition_job
 from app.delivery import deliver_files
 from app.redaction import _redact
 from app.engine_registry import ENGINE_DEFAULTS, ENGINE_DESCRIPTIONS, ENGINE_SETTING_KEYS
 from app.engine_gate import disabled_engines, engine_permitted
-from app.cookies import provided_cookie_for_url
+from app.cookies import CookieAuthenticationRejected, provided_cookie_for_url
 from app.user_failures import user_failure_message
 from app.security import preflight_source_dns
 
@@ -245,8 +246,9 @@ class JobWorker:
             session.commit()
 
         # Capture only the caller's selection, before silent administrator
-        # fallback mutates the local overrides. No stored cookie is tested or
-        # invalidated here. Explicit gallery selections must stay unauthenticated.
+        # fallback mutates the local overrides. Explicit gallery selections
+        # must stay unauthenticated; fallback credentials are never reported.
+        personal_cookie = overrides.get("cookies_file") if owner_id is not None else None
         cookie_guidance = None
         if ("cookies_file" in ENGINE_SETTING_KEYS.get(engine, ())
                 and "gallery_items" not in overrides and "gallery_item_ids" not in overrides):
@@ -472,6 +474,25 @@ class JobWorker:
                 current = session.get(Job, job_id)
                 if current:
                     was_delivering = current.status == JobStatus.DELIVERING
+                    # Only actual typed rejection from materialization of the
+                    # original personal selection is evidence. Never invalidate
+                    # admin fallback, globals, transport errors or delivery.
+                    if (not was_delivering and cookie_guidance == "selected"
+                            and isinstance(exc, CookieAuthenticationRejected)
+                            and personal_cookie and exc.source == self.settings.data_dir / "cookies" / personal_cookie):
+                        key = (personal_cookie, exc.fingerprint)
+                        try:
+                            if session.get(CookieAuthRejection, key) is None:
+                                with session.begin_nested():
+                                    session.add(CookieAuthRejection(filename=key[0], fingerprint=key[1]))
+                                    session.flush()
+                        except IntegrityError:
+                            # Simultaneous rejections of the same immutable
+                            # generation are idempotent, not a second state.
+                            if session.get(CookieAuthRejection, key) is None:
+                                append_log(current, "Could not record cookie authentication evidence; retry or replace the cookie.")
+                        except SQLAlchemyError:
+                            append_log(current, "Could not record cookie authentication evidence; retry or replace the cookie.")
                     transition_job(current, JobStatus.FAILED)
                     if was_delivering and current.output_files:
                         current.progress = {**(current.progress or {}),

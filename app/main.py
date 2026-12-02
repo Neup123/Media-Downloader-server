@@ -31,7 +31,7 @@ from app.completion import load_completed_files
 from app.config import Settings
 from app.cookies import (
     store_cookie_file, provided_cookie_dir, provided_hostname, validate_provided_cookie_export,
-    require_real_cookie_directory,
+    require_real_cookie_directory, current_cookie_auth_fingerprint,
 )
 from app.version import product_version
 from app.discovery import PreviewError, inspect_ytdlp
@@ -40,7 +40,7 @@ from app.direct_metadata import inspect_direct_head
 from app.options_catalog import get_catalog
 from app.engine_registry import ENGINE_SETTING_KEYS
 from app.engine_gate import disabled_engines, engine_permitted, set_engine_enabled
-from app.db import DeliverySetting, EngineSetting, EngineRule, Preset, Job, make_engine, make_session_factory, initialize_database, append_log, requeue_job, utcnow
+from app.db import CookieAuthRejection, DeliverySetting, EngineSetting, EngineRule, Preset, Job, make_engine, make_session_factory, initialize_database, append_log, requeue_job, utcnow
 from app.job_states import JobStatus, TERMINAL_STATUSES, ACTIVE_STATUSES, transition_job
 from app.delivery import DeliveryError, serialize_delivery, set_delivery_settings, encrypt_job_delivery, verify_delivery_destination
 from app.schemas import CookieUploadIn, CookieFileOut, CookieUploadedOut, CookieDeletedOut, DeliverySettingsIn, DeliverySettingsOut, DeliveryTestOut, EngineStatusOut, EngineOptionsOut, EngineSettingsIn, EngineSettingsOut, EngineRuleInput, EngineRuleOrderInput, PresetInput, JobBatchCreate, JobCreate, JobBatchOut, JobOut, MediaPreviewIn, TorrentManifestIn, MediaPreviewOut, TorrentManifestOut, DirectMetadataIn, DirectMetadataOut
@@ -296,18 +296,23 @@ def create_app(settings: Settings | None = None, start_worker: bool = True) -> F
         session.commit()
         return {"engine": engine_name, "settings": {**ENGINE_DEFAULTS[engine_name], **normalized}}
 
-    @app.get("/api/v1/cookies", response_model=list[CookieFileOut], tags=["engines"])
-    def list_cookie_files(_: bool = Depends(authenticate)):
+    @app.get("/api/v1/cookies", response_model=list[CookieFileOut], response_model_exclude_none=True, tags=["engines"])
+    def list_cookie_files(_: bool = Depends(authenticate), session: Session = Depends(db_session)):
         try:
             cookie_dir = require_real_cookie_directory(config.data_dir / "cookies")
         except ValueError as exc:
             raise HTTPException(status_code=422, detail=str(exc)) from exc
         cookie_dir.mkdir(parents=True, exist_ok=True)
-        return [
-            {"filename": p.name, "size_bytes": p.stat().st_size}
-            for p in sorted(cookie_dir.iterdir())
-            if p.is_file() and not p.is_symlink() and p.suffix.lower() in {".txt", ".cookies"}
-        ]
+        rows = []
+        for p in sorted(cookie_dir.iterdir()):
+            if p.is_symlink() or not p.is_file() or p.suffix.lower() not in {".txt", ".cookies"}:
+                continue
+            row = {"filename": p.name, "size_bytes": p.stat().st_size}
+            fingerprint = current_cookie_auth_fingerprint(p)
+            if fingerprint is not None and session.get(CookieAuthRejection, (p.name, fingerprint)) is not None:
+                row["authentication_status"] = "expired_or_invalid"
+            rows.append(row)
+        return rows
 
     @app.put("/api/v1/cookies/{filename}", response_model=CookieUploadedOut, tags=["engines"])
     def upload_cookie_file(filename: str, payload: CookieUploadIn, _: bool = Depends(authenticate)):
