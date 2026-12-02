@@ -2,7 +2,7 @@ name: Kernel-enforced downloader egress acceptance
 
 on:
   pull_request:
-    branches: [main]
+    branches: [main, integration]
     paths:
       - ".github/workflows/egress-guard-e2e.yml"
       - "Dockerfile.egress"
