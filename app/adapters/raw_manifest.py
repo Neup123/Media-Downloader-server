@@ -7,11 +7,13 @@ from __future__ import annotations
 
 import asyncio
 import tempfile
+from contextlib import nullcontext
 from pathlib import Path
 from urllib.parse import urlsplit
 
 from app.adapters.common_cli import run_cli
 from app.adapters.streamlink import validate_recording
+from app.cookies import cookie_source_path, materialize_cookie_file
 
 QUALITIES = ("best", "1080p", "720p", "480p")
 CONTAINERS = ("original", "mp4", "mkv", "ts")
@@ -65,7 +67,8 @@ def manifest_command(executable: str, url: str, workdir: Path, tempdir: Path,
 
 
 async def run_manifest(*, executable: str, url: str, workdir: Path, settings: dict,
-                       on_progress, on_log, is_cancelled) -> list[Path]:
+                       on_progress, on_log, is_cancelled, cookie_dir: Path | None = None,
+                       cookies_file: str | None = None, encryption_key: str | None = None) -> list[Path]:
     workdir = workdir.resolve()
     workdir.mkdir(parents=True, exist_ok=True)
     if any(workdir.iterdir()):
@@ -73,11 +76,19 @@ async def run_manifest(*, executable: str, url: str, workdir: Path, settings: di
     options = effective_settings(settings)
     expected_suffix = "." + output_container(url, options["container"])
     # Segment/cache data stays out of delivery enumeration even on failure.
-    with tempfile.TemporaryDirectory(prefix=f".manifest-{workdir.name}-", dir=workdir.parent) as temp:
+    if cookies_file and cookie_dir is None:
+        raise ValueError("A cookie directory is required")
+    source = cookie_source_path(cookie_dir, cookies_file) if cookie_dir is not None and cookies_file else None
+    cookie_context = materialize_cookie_file(source, workdir, encryption_key) if source else nullcontext(None)
+    parsed = urlsplit(url)
+    origin = f"{parsed.scheme}://{parsed.netloc}/"
+    with cookie_context as cookie, tempfile.TemporaryDirectory(prefix=f".manifest-{workdir.name}-", dir=workdir.parent) as temp:
         result = await run_cli(
             name="N_m3u8DL-RE", argv=manifest_command(executable, url, workdir, Path(temp), options),
             workdir=workdir, on_progress=on_progress, on_log=on_log,
             is_cancelled=is_cancelled, log_cli_output=False, isolate_process_group=True,
+            private_env={"DOWNLOADER_MANIFEST_COOKIE_FILE": str(cookie) if cookie else "",
+                         "DOWNLOADER_MANIFEST_COOKIE_ORIGIN": origin if cookie else ""},
         )
     if await is_cancelled():
         raise asyncio.CancelledError

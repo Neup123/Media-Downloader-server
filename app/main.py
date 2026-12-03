@@ -975,7 +975,14 @@ def validate_engine_settings(engine: str, values: dict, partial: bool = False) -
                 result[key] = value
         return result
     if engine == "n-m3u8dl-re":
-        validated = manifest_settings(values)
+        options = {key: value for key, value in values.items() if key != "cookies_file"}
+        validated = manifest_settings(options)
+        if "cookies_file" in values:
+            name = values["cookies_file"]
+            if (not isinstance(name, str) or len(name) > 512
+                    or (name and (Path(name).name != name or name in {".", ".."} or "\\" in name))):
+                raise ValueError("cookies_file must be a filename inside the service cookies directory")
+            validated["cookies_file"] = name
         return {key: validated[key] for key in values}
     if engine == "streamlink":
         from app.adapters.streamlink import QUALITY

@@ -79,6 +79,7 @@ async def run_cli(
     is_stopped: CancelCallback | None = None,
     log_cli_output: bool = True,
     isolate_process_group: bool = False,
+    private_env: dict[str, str] | None = None,
 ) -> list[Path]:
     """Run a CLI and return files only on success.
 
@@ -96,7 +97,7 @@ async def run_cli(
             start_new_session=isolated,
             stdout=asyncio.subprocess.PIPE,
             stderr=asyncio.subprocess.STDOUT,
-            env=downloader_environment(),
+            env={**downloader_environment(), **(private_env or {})},
         )
     except FileNotFoundError as exc:
         raise EngineFailure(EngineFailureKind.MISSING_BINARY, "Download executable not found") from exc
