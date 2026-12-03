@@ -130,7 +130,7 @@ async def run_cli(
             if raw:
                 line = raw.decode("utf-8", errors="replace").rstrip()
                 category = classify_cli_error(line)
-                if category is not None:
+                if category is not None and (category != EngineFailureKind.UNKNOWN or failure_kind == EngineFailureKind.UNKNOWN):
                     failure_kind = category
                 if log_cli_output:
                     await on_log(_redact(line))

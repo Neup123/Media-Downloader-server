@@ -77,13 +77,23 @@ def main(root: Path) -> None:
         return jar;
     }
 
+    private static bool IsCookieOrigin(Uri? target) =>
+        CookieOrigin != null && target != null && target.Scheme == CookieOrigin.Scheme &&
+        target.IdnHost == CookieOrigin.IdnHost && target.Port == CookieOrigin.Port;
+
     public static void AttachScopedCookies(HttpRequestMessage request)
     {
         var target = request.RequestUri;
-        if (CookieOrigin == null || target == null || target.Scheme != CookieOrigin.Scheme ||
-            target.IdnHost != CookieOrigin.IdnHost || target.Port != CookieOrigin.Port) return;
-        var header = ScopedCookies.GetCookieHeader(target);
+        if (!IsCookieOrigin(target)) return;
+        var header = ScopedCookies.GetCookieHeader(target!);
         if (!string.IsNullOrEmpty(header)) request.Headers.TryAddWithoutValidation("Cookie", header);
+    }
+
+    public static bool IsCookieOriginOrUnconfigured(HttpRequestMessage request)
+    {
+        var target = request.RequestUri;
+        return CookieOrigin == null || (IsCookieOrigin(target) &&
+            !string.IsNullOrEmpty(ScopedCookies.GetCookieHeader(target!)));
     }
 
     private static async Task<HttpResponseMessage> DoGetAsync(string url, Dictionary<string, string>? headers = null)
@@ -106,6 +116,8 @@ def main(root: Path) -> None:
         ("                    return await DoGetAsync(redirectedUrl, headers);",
          "                    webResponse.Dispose();\n                    return await DoGetAsync(redirectedUrl, headers, redirectDepth + 1);"),
         ("        Logger.Debug(webRequest.Headers.ToString());", "        AttachScopedCookies(webRequest);"),
+        ("        var webResponse = await AppHttpClient.SendAsync(webRequest, HttpCompletionOption.ResponseHeadersRead);",
+         "        var webResponse = await AppHttpClient.SendAsync(webRequest, HttpCompletionOption.ResponseHeadersRead);\n        if (webResponse.StatusCode == HttpStatusCode.Unauthorized && IsCookieOriginOrUnconfigured(webRequest)) Console.Error.WriteLine(\"ERROR: HTTP status 401\");"),
         ("""        if (url.StartsWith("file:"))
         {
             return await File.ReadAllBytesAsync(new Uri(url).LocalPath);
@@ -126,6 +138,8 @@ def main(root: Path) -> None:
         ("new HttpRequestMessage(HttpMethod.Get, new Uri(url))",
          "new HttpRequestMessage(HttpMethod.Get, HTTPUtil.RequireHttpUrl(url))"),
         ("        Logger.Debug(request.Headers.ToString());", "        HTTPUtil.AttachScopedCookies(request);"),
+        ("            using var response = await AppHttpClient.SendAsync(request, HttpCompletionOption.ResponseHeadersRead, cancellationTokenSource.Token);",
+         "            using var response = await AppHttpClient.SendAsync(request, HttpCompletionOption.ResponseHeadersRead, cancellationTokenSource.Token);\n            if (response.StatusCode == System.Net.HttpStatusCode.Unauthorized && HTTPUtil.IsCookieOriginOrUnconfigured(request)) Console.Error.WriteLine(\"ERROR: HTTP status 401\");"),
         ("return await DownloadToFileAsync(redirectedUrl, path, speedContainer, cancellationTokenSource, headers, fromPosition, toPosition);",
          "return await DownloadToFileAsync(redirectedUrl, path, speedContainer, cancellationTokenSource, headers, fromPosition, toPosition, redirectDepth + 1);"),
     ])

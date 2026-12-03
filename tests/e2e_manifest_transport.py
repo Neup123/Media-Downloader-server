@@ -10,6 +10,9 @@ import tempfile
 import threading
 
 from app.adapters.raw_manifest import run_manifest
+from app.cookies import CookieAuthenticationRejected, encrypt_cookie
+from app.engine_failures import EngineFailure, EngineFailureKind
+from cryptography.fernet import Fernet
 
 
 class Quiet(http.server.SimpleHTTPRequestHandler):
@@ -27,22 +30,22 @@ class CookieFixture(Quiet):
             return
         if self.path == "/capture.m3u8":
             self.server.captured.append(value)
-            self.send_error(403)
+            self.send_error(401)
             return
         if self.path.startswith("/private/") and "auth=correct" not in value:
-            self.send_error(403)
+            self.send_error(401)
             return
         super().do_GET()
 
 
-async def download(url, work, cookie_dir=None):
+async def download(url, work, cookie_dir=None, encryption_key=None):
     async def no(*args):
         return False
     return await asyncio.wait_for(run_manifest(
         executable="N_m3u8DL-RE", url=url, workdir=work,
         settings={"container":"mp4"}, on_progress=no, on_log=no,
         is_cancelled=no, cookie_dir=cookie_dir,
-        cookies_file="cookies.txt" if cookie_dir else None), 60)
+        cookies_file="cookies.txt" if cookie_dir else None, encryption_key=encryption_key), 60)
 
 
 def expect_rejected(url, work, cookie_dir=None):
@@ -81,6 +84,15 @@ def main():
             "127.0.0.1\tFALSE\t/private/\tFALSE\t0\tauth\tcorrect\n"
             "127.0.0.1\tFALSE\t/\tFALSE\t0\tcross\tsecret\n"
         )
+        invalid_dir = root / "invalid-cookies"
+        invalid_dir.mkdir()
+        key = Fernet.generate_key().decode()
+        (invalid_dir / "cookies.txt").write_bytes(encrypt_cookie(
+            b"# Netscape HTTP Cookie File\n127.0.0.1\tFALSE\t/private/\tFALSE\t0\tauth\twrong\n", key))
+        valid_encrypted = root / "encrypted-cookies"
+        valid_encrypted.mkdir()
+        (valid_encrypted / "cookies.txt").write_bytes(encrypt_cookie(
+            b"# Netscape HTTP Cookie File\n127.0.0.1\tFALSE\t/\tFALSE\t0\tcross\tsecret\n", key))
         # Generate a deliberately untrusted certificate with a valid SAN.
         subprocess.run(["openssl","req","-x509","-newkey","rsa:2048","-nodes",
                         "-days","1","-subj","/CN=localhost",
@@ -103,9 +115,27 @@ def main():
             expect_rejected(f"http://127.0.0.1:{plain.server_port}/local.m3u8",root/"local")
             expect_rejected(f"https://127.0.0.1:{tls.server_port}/source.m3u8",root/"untrusted")
             protected=f"http://127.0.0.1:{plain.server_port}/private/source.m3u8"
-            expect_rejected(protected, root/"missing-cookie")
+            try:
+                asyncio.run(download(protected, root/"missing-cookie"))
+            except EngineFailure as exc:
+                assert exc.kind == EngineFailureKind.AUTH_REQUIRED, exc.kind
+            else:
+                raise AssertionError("A protected stream worked without credentials")
+            try:
+                asyncio.run(download(protected, root/"invalid-cookie", invalid_dir, key))
+            except CookieAuthenticationRejected:
+                pass
+            else:
+                raise AssertionError("A rejected personal cookie was not identified")
             assert asyncio.run(download(protected, root/"protected", cookie_dir))
-            expect_rejected(f"http://127.0.0.1:{plain.server_port}/redirect.m3u8", root/"redirect", cookie_dir)
+            try:
+                asyncio.run(download(f"http://127.0.0.1:{plain.server_port}/redirect.m3u8", root/"redirect", valid_encrypted, key))
+            except CookieAuthenticationRejected:
+                raise AssertionError("Cross-origin 401 falsely invalidated the selected cookie")
+            except EngineFailure:
+                pass
+            else:
+                raise AssertionError("Cross-origin unauthorized response was accepted")
             assert capture.captured and all(not value for value in capture.captured)
             assert not list(root.glob(".downloader-cookie-*"))
             print("Manifest cookies: protected HLS, missing credentials and cross-origin redirect isolation PASS",flush=True)
