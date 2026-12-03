@@ -90,6 +90,9 @@ def test_off_never_starts_and_always_mode_transitions(client, settings):
         with pytest.raises(RuntimeError, match="off"):
             await manager.acquire("cobalt", ids[0])
         assert manager.services["cobalt"].process is None
+        assert ids[0] not in manager.services["cobalt"].logs
+        with manager.sessions() as session:
+            assert "phase" not in session.get(Job, ids[0]).progress
         set_mode(manager, "always")
         await manager.apply("cobalt")
         child = manager.services["cobalt"].process
@@ -102,6 +105,28 @@ def test_off_never_starts_and_always_mode_transitions(client, settings):
         set_mode(manager, "off")
         await manager.apply("cobalt")
         await manager.close()
+    asyncio.run(run())
+
+
+def test_cancelled_wait_for_service_lock_clears_phase_and_subscriber(client, settings):
+    async def run():
+        manager, ids = setup_service(client, settings)
+        service = manager.services["cobalt"]
+        await service.lock.acquire()
+        try:
+            task = asyncio.create_task(manager.acquire("cobalt", ids[0]))
+            await asyncio.sleep(0)
+            assert ids[0] in service.logs
+            task.cancel()
+            with pytest.raises(asyncio.CancelledError):
+                await task
+            assert ids[0] not in service.logs
+            assert ids[0] not in service.users
+            with manager.sessions() as session:
+                assert "phase" not in session.get(Job, ids[0]).progress
+        finally:
+            service.lock.release()
+            await manager.close()
     asyncio.run(run())
 
 

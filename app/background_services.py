@@ -246,20 +246,22 @@ class BackgroundServices:
         if service.state != "running" or service.error is not None or not service.process or service.process.returncode is not None:
             self.phase(job_id, name, "starting_service")
         service.logs.add(job_id)
-        async with service.lock:
-            if self.closed or self.mode(name) == "off":
-                raise RuntimeError(f"{name} service is off")
-            if service.idle:
-                service.idle.cancel()
-                service.idle = None
-            service.logs.add(job_id)
-            try:
+        try:
+            async with service.lock:
+                if self.closed or self.mode(name) == "off":
+                    raise RuntimeError(f"{name} service is off")
+                if service.idle:
+                    service.idle.cancel()
+                    service.idle = None
                 await self._start(name)
-            except BaseException:
+                service.users.add(job_id)
+        except BaseException:
+            # A revoked mode or cancellation while waiting for the lock must
+            # not leave a phantom subscriber or a stale starting phase.
+            if job_id not in service.users:
                 service.logs.discard(job_id)
                 self.phase(job_id, name, None)
-                raise
-            service.users.add(job_id)
+            raise
 
     async def release(self, name, job_id):
         service = self.services[name]
