@@ -139,7 +139,10 @@ async def run_cli(
                         category = EngineFailureKind.AUTH_REQUIRED
                     elif category == EngineFailureKind.AUTH_REQUIRED:
                         category = None
-                if category is not None and (category != EngineFailureKind.UNKNOWN or failure_kind == EngineFailureKind.UNKNOWN):
+                if category is not None and not (
+                    auth_rejection_marker and failure_kind == EngineFailureKind.AUTH_REQUIRED
+                    and category == EngineFailureKind.UNKNOWN
+                ):
                     failure_kind = category
                 if log_cli_output:
                     await on_log(_redact(line))
