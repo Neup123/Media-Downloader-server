@@ -225,10 +225,13 @@ def test_failed_cleanup_handle_cannot_bypass_readiness(client, settings, monkeyp
             with manager.sessions() as session:
                 assert session.get(Job, ids[0]).progress["phase"] == "starting_service"
 
-        monkeypatch.setattr(manager, "_stop", cannot_stop)
-        with pytest.raises(RuntimeError, match="service did not start: previous process"):
-            await manager.acquire("cobalt", ids[0])
+        with monkeypatch.context() as patch:
+            patch.setattr(manager, "_stop", cannot_stop)
+            with pytest.raises(RuntimeError, match="service did not start: previous process"):
+                await manager.acquire("cobalt", ids[0])
         assert not service.users
+        with manager.sessions() as session:
+            assert "phase" not in session.get(Job, ids[0]).progress
         service.process = None
         await manager.close()
     asyncio.run(run())
