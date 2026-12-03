@@ -82,6 +82,8 @@ def test_cookie_material_is_private_and_cleaned_after_failure(tmp_path, monkeypa
 
 
 def test_manifest_cookie_filename_validation(client, auth_headers):
+    capability = client.get("/api/v1/engines/n-m3u8dl-re/options", headers=auth_headers)
+    assert capability.json()["capabilities"] == ["origin-scoped-cookies-v1"]
     path = "/api/v1/engines/n-m3u8dl-re/policy"
     assert client.put(path, headers=auth_headers, json={"enabled": True}).status_code == 200
     for bad in ("../secret", "/etc/passwd", "nested\\file"):

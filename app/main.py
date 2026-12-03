@@ -277,7 +277,10 @@ def create_app(settings: Settings | None = None, start_worker: bool = True) -> F
     @app.get("/api/v1/engines/{engine_name}/options", response_model=EngineOptionsOut, response_model_exclude_unset=True, tags=["engines"])
     def engine_option_catalog(engine_name: str, _: bool = Depends(authenticate)):
         _require_engine(engine_name)
-        return {"engine": engine_name, "fields": get_catalog(engine_name)}
+        result = {"engine": engine_name, "fields": get_catalog(engine_name)}
+        if engine_name == "n-m3u8dl-re":
+            result["capabilities"] = ["origin-scoped-cookies-v1"]
+        return result
 
     @app.get("/api/v1/engines/{engine_name}/settings", response_model=EngineSettingsOut, tags=["engines"])
     def get_engine_settings(engine_name: str, _: bool = Depends(authenticate), session: Session = Depends(db_session)):
