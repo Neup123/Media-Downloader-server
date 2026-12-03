@@ -5,7 +5,7 @@ FROM mcr.microsoft.com/dotnet/sdk:10.0.300 AS manifest-build
 ARG TARGETARCH
 ARG N_M3U8DL_RE_VERSION=v0.6.0-beta
 ARG N_M3U8DL_RE_SOURCE=df70f0b3da0c630bd413bf617e758051f6b64757
-RUN apt-get update && apt-get install -y --no-install-recommends git python3 ca-certificates \
+RUN apt-get update && apt-get install --yes --no-install-recommends git python3 ca-certificates \
     && rm -rf /var/lib/apt/lists/*
 WORKDIR /upstream
 RUN git init && git remote add origin https://github.com/nilaoda/N_m3u8DL-RE.git \
