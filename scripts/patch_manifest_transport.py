@@ -31,7 +31,7 @@ def main(root: Path) -> None:
         var path = Environment.GetEnvironmentVariable("DOWNLOADER_MANIFEST_COOKIE_FILE");
         var origin = Environment.GetEnvironmentVariable("DOWNLOADER_MANIFEST_COOKIE_ORIGIN");
         if (string.IsNullOrEmpty(path) && string.IsNullOrEmpty(origin)) return null;
-        if (string.IsNullOrEmpty(path) || string.IsNullOrEmpty(origin))
+        if (string.IsNullOrEmpty(origin))
             throw new InvalidOperationException("Invalid cookie configuration");
         var uri = RequireHttpUrl(origin);
         if (uri.AbsolutePath != "/" || !string.IsNullOrEmpty(uri.Query) || !string.IsNullOrEmpty(uri.Fragment))
@@ -42,10 +42,10 @@ def main(root: Path) -> None:
     private static CookieContainer LoadScopedCookies()
     {
         var jar = new CookieContainer();
-        if (CookieOrigin == null) return jar;
+        var file = Environment.GetEnvironmentVariable("DOWNLOADER_MANIFEST_COOKIE_FILE");
+        if (CookieOrigin == null || string.IsNullOrEmpty(file)) return jar;
         try
         {
-            var file = Environment.GetEnvironmentVariable("DOWNLOADER_MANIFEST_COOKIE_FILE")!;
             if (new FileInfo(file).Length > 1000000) throw new InvalidOperationException();
             var lines = File.ReadAllLines(file);
             if (lines.Length == 0 || (lines[0] != "# Netscape HTTP Cookie File" && lines[0] != "# HTTP Cookie File"))
@@ -57,7 +57,8 @@ def main(root: Path) -> None:
                 var f = line.Split('\\t');
                 if (f.Length != 7 || (f[1] != "TRUE" && f[1] != "FALSE") ||
                     (f[3] != "TRUE" && f[3] != "FALSE") || !f[2].StartsWith("/") ||
-                    !long.TryParse(f[4], out var expiry) || expiry < 0)
+                    !long.TryParse(f[4], out var expiry) || expiry < 0 ||
+                    f.Any(part => part.Any(ch => ch < 32 || ch == 127)))
                     throw new InvalidOperationException();
                 var domain = f[0].TrimStart('.').ToLowerInvariant();
                 var host = CookieOrigin.IdnHost.ToLowerInvariant();
@@ -92,8 +93,9 @@ def main(root: Path) -> None:
     public static bool IsCookieOriginOrUnconfigured(HttpRequestMessage request)
     {
         var target = request.RequestUri;
-        return CookieOrigin == null || (IsCookieOrigin(target) &&
-            !string.IsNullOrEmpty(ScopedCookies.GetCookieHeader(target!)));
+        return IsCookieOrigin(target) &&
+            (string.IsNullOrEmpty(Environment.GetEnvironmentVariable("DOWNLOADER_MANIFEST_COOKIE_FILE")) ||
+             !string.IsNullOrEmpty(ScopedCookies.GetCookieHeader(target!)));
     }
 
     private static async Task<HttpResponseMessage> DoGetAsync(string url, Dictionary<string, string>? headers = null)

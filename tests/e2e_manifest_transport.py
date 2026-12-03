@@ -141,6 +141,12 @@ def main():
                 pass
             else:
                 raise AssertionError("Cross-origin unauthorized response was accepted")
+            try:
+                asyncio.run(download(f"http://127.0.0.1:{plain.server_port}/redirect.m3u8", root/"redirect-no-cookie"))
+            except EngineFailure as exc:
+                assert exc.kind != EngineFailureKind.AUTH_REQUIRED, "Cross-origin 401 was attributed to the source"
+            else:
+                raise AssertionError("Cross-origin unauthorized response was accepted")
             assert capture.captured and all(not value for value in capture.captured)
             assert not list(root.glob(".downloader-cookie-*"))
             print("Manifest cookies: protected HLS/DASH, authentication and cross-origin redirect isolation PASS",flush=True)
