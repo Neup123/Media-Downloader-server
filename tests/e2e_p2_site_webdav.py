@@ -51,7 +51,7 @@ for path in files:
         )
         if probe.returncode or not json.loads(probe.stdout or b"{}").get("format"):
             raise SystemExit("Video/audio output is not parseable")
-        if suffix == ".ts":
+        if suffix in {".ts", ".mp4"}:
             duration = float(json.loads(probe.stdout)["format"]["duration"])
             subprocess.run(
                 ["ffmpeg", "-v", "error", "-protocol_whitelist", "file,pipe",
