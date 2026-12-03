@@ -80,6 +80,7 @@ async def run_cli(
     log_cli_output: bool = True,
     isolate_process_group: bool = False,
     private_env: dict[str, str] | None = None,
+    auth_rejection_marker: str | None = None,
 ) -> list[Path]:
     """Run a CLI and return files only on success.
 
@@ -130,6 +131,14 @@ async def run_cli(
             if raw:
                 line = raw.decode("utf-8", errors="replace").rstrip()
                 category = classify_cli_error(line)
+                if auth_rejection_marker:
+                    # The manifest adapter's isolated native transport emits
+                    # this exact fixed marker only for eligible 401 responses.
+                    # Do not infer vault rejection from other extractor text.
+                    if line == auth_rejection_marker:
+                        category = EngineFailureKind.AUTH_REQUIRED
+                    elif category == EngineFailureKind.AUTH_REQUIRED:
+                        category = None
                 if category is not None and (category != EngineFailureKind.UNKNOWN or failure_kind == EngineFailureKind.UNKNOWN):
                     failure_kind = category
                 if log_cli_output:

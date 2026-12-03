@@ -117,7 +117,7 @@ def main(root: Path) -> None:
          "                    webResponse.Dispose();\n                    return await DoGetAsync(redirectedUrl, headers, redirectDepth + 1);"),
         ("        Logger.Debug(webRequest.Headers.ToString());", "        AttachScopedCookies(webRequest);"),
         ("        var webResponse = await AppHttpClient.SendAsync(webRequest, HttpCompletionOption.ResponseHeadersRead);",
-         "        var webResponse = await AppHttpClient.SendAsync(webRequest, HttpCompletionOption.ResponseHeadersRead);\n        if (webResponse.StatusCode == HttpStatusCode.Unauthorized && IsCookieOriginOrUnconfigured(webRequest)) Console.Error.WriteLine(\"ERROR: HTTP status 401\");"),
+         "        var webResponse = await AppHttpClient.SendAsync(webRequest, HttpCompletionOption.ResponseHeadersRead);\n        if (webResponse.StatusCode == HttpStatusCode.Unauthorized && IsCookieOriginOrUnconfigured(webRequest)) Console.Error.WriteLine(\"__DOWNLOADER_MANIFEST_AUTH_401__\");"),
         ("""        if (url.StartsWith("file:"))
         {
             return await File.ReadAllBytesAsync(new Uri(url).LocalPath);
@@ -139,7 +139,7 @@ def main(root: Path) -> None:
          "new HttpRequestMessage(HttpMethod.Get, HTTPUtil.RequireHttpUrl(url))"),
         ("        Logger.Debug(request.Headers.ToString());", "        HTTPUtil.AttachScopedCookies(request);"),
         ("            using var response = await AppHttpClient.SendAsync(request, HttpCompletionOption.ResponseHeadersRead, cancellationTokenSource.Token);",
-         "            using var response = await AppHttpClient.SendAsync(request, HttpCompletionOption.ResponseHeadersRead, cancellationTokenSource.Token);\n            if (response.StatusCode == System.Net.HttpStatusCode.Unauthorized && HTTPUtil.IsCookieOriginOrUnconfigured(request)) Console.Error.WriteLine(\"ERROR: HTTP status 401\");"),
+         "            using var response = await AppHttpClient.SendAsync(request, HttpCompletionOption.ResponseHeadersRead, cancellationTokenSource.Token);\n            if (response.StatusCode == System.Net.HttpStatusCode.Unauthorized && HTTPUtil.IsCookieOriginOrUnconfigured(request)) Console.Error.WriteLine(\"__DOWNLOADER_MANIFEST_AUTH_401__\");"),
         ("return await DownloadToFileAsync(redirectedUrl, path, speedContainer, cancellationTokenSource, headers, fromPosition, toPosition);",
          "return await DownloadToFileAsync(redirectedUrl, path, speedContainer, cancellationTokenSource, headers, fromPosition, toPosition, redirectDepth + 1);"),
     ])

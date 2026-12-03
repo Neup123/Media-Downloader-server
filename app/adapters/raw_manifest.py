@@ -89,6 +89,7 @@ async def run_manifest(*, executable: str, url: str, workdir: Path, settings: di
             is_cancelled=is_cancelled, log_cli_output=False, isolate_process_group=True,
             private_env={"DOWNLOADER_MANIFEST_COOKIE_FILE": str(cookie) if cookie else "",
                          "DOWNLOADER_MANIFEST_COOKIE_ORIGIN": origin if cookie else ""},
+            auth_rejection_marker="__DOWNLOADER_MANIFEST_AUTH_401__",
         )
     if await is_cancelled():
         raise asyncio.CancelledError
