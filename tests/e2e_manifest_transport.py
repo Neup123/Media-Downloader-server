@@ -77,6 +77,10 @@ def main():
         for path in media.iterdir():
             if path.is_file() and (path.name == "source.m3u8" or path.suffix == ".ts"):
                 shutil.copy(path, private / path.name)
+        subprocess.run(["ffmpeg","-v","error","-f","lavfi","-i",
+                        "color=c=red:s=160x120:r=10:d=3",
+                        "-c:v","libx264","-g","10","-f","dash","-seg_duration","1",
+                        str(private/"source.mpd")],check=True,timeout=30)
         cookie_dir = root / "cookies"
         cookie_dir.mkdir()
         (cookie_dir / "cookies.txt").write_text(
@@ -128,6 +132,7 @@ def main():
             else:
                 raise AssertionError("A rejected personal cookie was not identified")
             assert asyncio.run(download(protected, root/"protected", cookie_dir))
+            assert asyncio.run(download(f"http://127.0.0.1:{plain.server_port}/private/source.mpd", root/"protected-dash", cookie_dir))
             try:
                 asyncio.run(download(f"http://127.0.0.1:{plain.server_port}/redirect.m3u8", root/"redirect", valid_encrypted, key))
             except CookieAuthenticationRejected:
@@ -138,7 +143,7 @@ def main():
                 raise AssertionError("Cross-origin unauthorized response was accepted")
             assert capture.captured and all(not value for value in capture.captured)
             assert not list(root.glob(".downloader-cookie-*"))
-            print("Manifest cookies: protected HLS, missing credentials and cross-origin redirect isolation PASS",flush=True)
+            print("Manifest cookies: protected HLS/DASH, authentication and cross-origin redirect isolation PASS",flush=True)
             print("Manifest transport: valid HTTP, local segment rejection and untrusted TLS rejection PASS",flush=True)
         finally:
             for server in (plain,tls,capture):
