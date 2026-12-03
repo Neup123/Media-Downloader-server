@@ -19,8 +19,7 @@ original container. Explicit MP4, MKV and TS are supported targets. Exact
 quality means exact height rather than a silently substituted variant.
 
 Upstream v0.6.0-beta is pinned because the published releases are beta-tagged;
-review-only stable release watch already reads the Dockerfile pin. Both
-architecture assets are SHA-256 verified from GitHub release metadata.
+review-only stable release watch already reads the Dockerfile pin. The runtime is rebuilt from the exact upstream source with the transport patch; see [transport boundary](raw-manifest-transport.md).
 Sources: https://github.com/nilaoda/N_m3u8DL-RE/releases/tag/v0.6.0-beta and
 https://github.com/nilaoda/N_m3u8DL-RE/blob/v0.6.0-beta/README.en.md .
 The release is a candidate, not a stable version claim.
