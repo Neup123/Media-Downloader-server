@@ -7,8 +7,20 @@ from dataclasses import replace
 
 import pytest
 
-from app.background_services import BackgroundServices
+from app.background_services import BackgroundServices, Service, ServiceState
 from app.db import EngineSetting, Job
+
+
+def test_service_state_rejects_invalid_transitions():
+    service = Service()
+    with pytest.raises(ValueError):
+        service.transition(ServiceState.RUNNING)
+    with pytest.raises(ValueError):
+        service.transition("starting")
+    service.transition(ServiceState.STARTING)
+    service.transition(ServiceState.RUNNING)
+    service.transition(ServiceState.STOPPING)
+    service.transition(ServiceState.STOPPED)
 
 
 def setup_service(client, settings, mode="on-demand", **options):
@@ -243,7 +255,8 @@ def test_failed_cleanup_handle_cannot_bypass_readiness(client, settings, monkeyp
         from types import SimpleNamespace
         service = manager.services["cobalt"]
         service.process = SimpleNamespace(returncode=None)
-        service.state = "running"
+        service.transition(ServiceState.STARTING)
+        service.transition(ServiceState.RUNNING)
         service.error = "Service stop failed"
 
         async def cannot_stop(*args):

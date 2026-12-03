@@ -11,6 +11,18 @@ mode. Concurrent leases share one foreground child. Readiness is bounded;
 occupied loopback ports are never adopted or killed. Last release in
 on-demand mode schedules idle shutdown; stopping targets only the owned child.
 
+The manager owns service state transitions:
+
+| State | Allowed next states | Trigger |
+| --- | --- | --- |
+| stopped | stopped, starting, stopping | idle, start, or cleanup of retained handle |
+| starting | running, stopping, stopped | readiness, cleanup, or startup failure |
+| running | starting, stopping, stopped | restart after exit, stop, or cleanup |
+| stopping | stopped, running | stop completed, or process could not be stopped |
+
+The persisted mode remains the single authorization input and defaults to off.
+Closing the manager is terminal for that manager instance and reaps owned children.
+
 The child environment is allowlisted. Daemon output is drained but not
 persisted; Core emits fixed lifecycle diagnostics. pyLoad readiness requires
 an owner-provisioned API key. Only IPv4 loopback endpoints are accepted,

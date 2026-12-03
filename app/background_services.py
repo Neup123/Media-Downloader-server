@@ -12,6 +12,7 @@ import os
 import signal
 import time
 from dataclasses import dataclass, field
+from enum import StrEnum
 from pathlib import Path
 from urllib.parse import urlsplit
 
@@ -21,28 +22,56 @@ from app.db import EngineSetting, Job, append_log, utcnow
 from app.job_states import TERMINAL_STATUSES, transition_job
 
 ENGINES = frozenset({"pyload", "cobalt"})
-MODES = frozenset({"off", "always", "on-demand"})
+
+
+class ServiceMode(StrEnum):
+    OFF = "off"
+    ALWAYS = "always"
+    ON_DEMAND = "on-demand"
+
+
+class ServiceState(StrEnum):
+    STOPPED = "stopped"
+    STARTING = "starting"
+    RUNNING = "running"
+    STOPPING = "stopping"
+
+
+# The manager is the single writer. A failed stop may return to running;
+# a dead process may be restarted directly from the last observed state.
+SERVICE_TRANSITIONS = {
+    ServiceState.STOPPED: frozenset({ServiceState.STOPPED, ServiceState.STARTING, ServiceState.STOPPING}),
+    ServiceState.STARTING: frozenset({ServiceState.RUNNING, ServiceState.STOPPING, ServiceState.STOPPED}),
+    ServiceState.RUNNING: frozenset({ServiceState.STARTING, ServiceState.STOPPING, ServiceState.STOPPED}),
+    ServiceState.STOPPING: frozenset({ServiceState.STOPPED, ServiceState.RUNNING}),
+}
+MODES = frozenset(ServiceMode)
 logger = logging.getLogger(__name__)
 
 
 def service_mode(session, name):
     row = session.get(EngineSetting, name)
     mode = (row.settings or {}).get("mode", "off") if row else "off"
-    return mode if isinstance(mode, str) and mode in MODES else "off"
+    return ServiceMode(mode) if isinstance(mode, str) and mode in MODES else ServiceMode.OFF
 
 
 @dataclass
 class Service:
     lock: asyncio.Lock = field(default_factory=asyncio.Lock)
     process: object = None
-    state: str = "stopped"
+    state: ServiceState = ServiceState.STOPPED
     error: str | None = None
     users: set = field(default_factory=set)
     logs: set = field(default_factory=set)
     idle: asyncio.Task | None = None
     reader: asyncio.Task | None = None
     retry_after: float = 0
-    applied_mode: str = "off"
+    applied_mode: ServiceMode = ServiceMode.OFF
+
+    def transition(self, target: ServiceState) -> None:
+        if not isinstance(target, ServiceState) or target not in SERVICE_TRANSITIONS[self.state]:
+            raise ValueError("Invalid background service transition")
+        self.state = target
 
 
 class BackgroundServices:
@@ -142,7 +171,7 @@ class BackgroundServices:
             await self._stop(name)
             if service.process and service.process.returncode is None:
                 raise RuntimeError(f"The {'pyLoad' if name == 'pyload' else name} service did not start: previous process could not be stopped; see service_error")
-        service.state = "starting"
+        service.transition(ServiceState.STARTING)
         service.error = None
         try:
             base, host, port = self.endpoint(name)
@@ -184,7 +213,7 @@ class BackgroundServices:
                     await asyncio.sleep(.2)
             if service.process.returncode is not None:
                 raise RuntimeError("process exited during readiness")
-            service.state = "running"
+            service.transition(ServiceState.RUNNING)
             service.retry_after = 0
             self.log(name, "API ready")
         except BaseException as exc:
@@ -204,9 +233,9 @@ class BackgroundServices:
         service = self.services[name]
         process = service.process
         if not process:
-            service.state = "stopped"
+            service.transition(ServiceState.STOPPED)
             return
-        service.state = "stopping"
+        service.transition(ServiceState.STOPPING)
         if job_id:
             self.phase(job_id, name, "stopping_service")
         try:
@@ -230,12 +259,12 @@ class BackgroundServices:
             if service.reader:
                 await asyncio.wait_for(asyncio.shield(service.reader), self.stop_timeout)
             service.process = None
-            service.state = "stopped"
+            service.transition(ServiceState.STOPPED)
         except Exception as exc:
             service.error = f"Service stop failed: {type(exc).__name__}"
             self.log(name, service.error)
             # Keep the process handle: the next stop/acquire can retry safely.
-            service.state = "running" if process.returncode is None else "stopped"
+            service.transition(ServiceState.RUNNING if process.returncode is None else ServiceState.STOPPED)
         finally:
             if job_id:
                 self.phase(job_id, name, None)
