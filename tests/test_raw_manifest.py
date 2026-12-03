@@ -64,14 +64,14 @@ def test_cookie_material_is_private_and_cleaned_after_failure(tmp_path, monkeypa
     work = tmp_path / "work"
     directory = tmp_path / "cookies"
     directory.mkdir()
-    (directory / "site.txt").write_text("# Netscape HTTP Cookie File\n.example.org\tTRUE\t/\tTRUE\t0\tauth\tfixture\n")
+    (directory / "site.txt").write_text("# Netscape HTTP Cookie File\n.example.org\tTRUE\t/\tTRUE\t0\tauth\tcookie-value-unique\n")
     observed = []
     async def fake_cli(**kw):
         path = Path(kw["private_env"]["DOWNLOADER_MANIFEST_COOKIE_FILE"])
         observed.append(path)
         assert path.is_file() and path.stat().st_mode & 0o777 == 0o600
         assert kw["private_env"]["DOWNLOADER_MANIFEST_COOKIE_ORIGIN"] == "https://example.org/"
-        assert "fixture" not in repr(kw["argv"])
+        assert "cookie-value-unique" not in repr(kw["argv"])
         raise RuntimeError("synthetic failure")
     monkeypatch.setattr("app.adapters.raw_manifest.run_cli", fake_cli)
     async def no(*args): return False
