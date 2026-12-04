@@ -31,6 +31,9 @@ services:
   media-source:
     image: python:3.13-slim
     command: ["python", "/fixture-auth-server.py"]
+    networks:
+      default:
+        aliases: [media-source.test]
     volumes:
       - ./fixture:/fixtures:ro
       - ./tests/fixture_auth_server.py:/fixture-auth-server.py:ro

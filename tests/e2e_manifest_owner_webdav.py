@@ -21,7 +21,7 @@ os.environ["DOWNLOADER_ALLOW_TRUSTED_HTTP"] = "true"
 from nextcloud_exapp.main import attach_owner_cookie
 from nextcloud_exapp.user import scoped_cookie_filename
 
-SOURCE = "http://media-source:9000/protected/"
+SOURCE = "http://media-source.test:9000/protected/"
 
 
 def wait_failure(client, identifier):
@@ -39,7 +39,7 @@ def wait_failure(client, identifier):
 
 
 def main():
-    names = {who: scoped_cookie_filename(who, "media-source.txt") for who in ("admin", "bob")}
+    names = {who: scoped_cookie_filename(who, "media-source.test.txt") for who in ("admin", "bob")}
     with api_client() as client:
         policy = "/engines/n-m3u8dl-re/policy"
         previous = client.get(policy)
@@ -50,7 +50,7 @@ def main():
             client.put(policy, json={"enabled": True}).raise_for_status()
             for who, value in (("admin", "accepted"), ("bob", "rejected")):
                 content = ("# Netscape HTTP Cookie File\n"
-                           f"media-source\tFALSE\t/protected/\tFALSE\t0\tfixture_auth\t{value}\n")
+                           f"media-source.test\tFALSE\t/protected/\tFALSE\t0\tfixture_auth\t{value}\n")
                 response = client.put("/cookies/" + names[who], json={
                     "content_base64": base64.b64encode(content.encode()).decode(),
                 })
@@ -91,7 +91,17 @@ def main():
                 manifest = inspect_original_files(identifier)
                 assert len(manifest) == 1 and manifest[0]["media_verified"]
                 verify_remote_files(job, manifest, label="Authenticated manifest")
-            print("Owner-scoped gateway selection, 401 status, protected HLS/DASH and remote SHA-256 PASS", flush=True)
+            provisioned = ("# Netscape HTTP Cookie File\n"
+                           "media-source.test\tFALSE\t/protected/\tFALSE\t0\tfixture_auth\taccepted\n")
+            client.put("/provided-cookies/media-source.test", json={
+                "content_base64": base64.b64encode(provisioned.encode()).decode(),
+            }).raise_for_status()
+            inherited = asyncio.run(submit("no-cookie", "recording-finite.m3u8"))
+            job = wait_for_job(client, inherited, "n-m3u8dl-re", "administrator cookie")
+            verify_remote_files(job, inspect_original_files(inherited), label="Administrator-provided manifest")
+            invalid_again = asyncio.run(submit("bob", "recording-finite.m3u8"))
+            assert "cookie" in (wait_failure(client, invalid_again).get("error") or "").lower()
+            print("Owner cookie precedence, administrator fallback, 401 status, protected HLS/DASH and remote SHA-256 PASS", flush=True)
         finally:
             for identifier in created_jobs:
                 current = client.get("/jobs/" + identifier)
@@ -99,6 +109,7 @@ def main():
                     client.post("/jobs/" + identifier + "/cancel")
             for filename in names.values():
                 client.delete("/cookies/" + filename)
+            client.delete("/provided-cookies/media-source.test")
             client.put(policy, json={"enabled": enabled}).raise_for_status()
 
 
