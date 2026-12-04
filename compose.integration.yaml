@@ -30,9 +30,13 @@ services:
 
   media-source:
     image: python:3.13-slim
-    command: ["python", "-m", "http.server", "9000", "--bind", "0.0.0.0", "--directory", "/fixtures"]
+    command: ["python", "/fixture-auth-server.py"]
+    networks:
+      default:
+        aliases: [media-source.test]
     volumes:
       - ./fixture:/fixtures:ro
+      - ./tests/fixture_auth_server.py:/fixture-auth-server.py:ro
     restart: unless-stopped
 
 volumes:
