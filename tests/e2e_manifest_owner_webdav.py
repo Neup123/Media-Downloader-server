@@ -48,37 +48,38 @@ def main():
         created_jobs = []
         try:
             client.put(policy, json={"enabled": True}).raise_for_status()
-            for who, value in (("admin", "accepted"), ("bob", "rejected")):
+            def upload(who, value):
                 content = ("# Netscape HTTP Cookie File\n"
                            f"media-source.test\tFALSE\t/protected/\tFALSE\t0\tfixture_auth\t{value}\n")
                 response = client.put("/cookies/" + names[who], json={
                     "content_base64": base64.b64encode(content.encode()).decode(),
                 })
                 response.raise_for_status()
+            upload("bob", "rejected")
 
-            async def submit(who, filename):
+            async def submit(who, filename, expected):
                 payload = {
                     "url": SOURCE + filename, "engine": "n-m3u8dl-re", "owner_id": who,
                     "overrides": {"quality": "best", "container": "mp4"},
-                    "delivery": {"mode": "webdav", "webdav_url": WEBDAV_URL,
-                                 "username": "admin", "app_password": NC_PASSWORD,
+                    "delivery": {"mode": "webdav", "webdav_url": WEBDAV_URL.rsplit("/", 1)[0] + "/" + who,
+                                 "username": who, "app_password": NC_PASSWORD,
                                  "folder": "Manifest-Owner-E2E"},
                 }
                 await attach_owner_cookie(SimpleNamespace(user_id=who), payload)
-                expected = names.get(who)
                 assert payload["overrides"].get("cookies_file") == expected
                 response = client.post("/jobs", json=payload)
-                assert response.status_code == 202, "Protected manifest submission failed"
+                assert response.status_code == 202, f"Protected manifest submission failed HTTP {response.status_code}"
                 identifier = response.json()["id"]
                 created_jobs.append(identifier)
                 return identifier
 
-            missing = asyncio.run(submit("no-cookie", "recording-finite.m3u8"))
+            missing = asyncio.run(submit("admin", "recording-finite.m3u8", None))
             failed = wait_failure(client, missing)
             assert "authentication" in (failed.get("error") or "").lower()
-            invalid = asyncio.run(submit("bob", "recording-finite.m3u8"))
+            invalid = asyncio.run(submit("bob", "recording-finite.m3u8", names["bob"]))
             failed = wait_failure(client, invalid)
             assert "cookie" in (failed.get("error") or "").lower()
+            upload("admin", "accepted")
             rows = client.get("/cookies")
             rows.raise_for_status()
             flags = {row["filename"]: row.get("authentication_status") for row in rows.json()}
@@ -86,7 +87,7 @@ def main():
             assert flags[names["admin"]] != "expired_or_invalid"
 
             for name in ("recording-finite.m3u8", "manifest.mpd"):
-                identifier = asyncio.run(submit("admin", name))
+                identifier = asyncio.run(submit("admin", name, names["admin"]))
                 job = wait_for_job(client, identifier, "n-m3u8dl-re", "owner cookie")
                 manifest = inspect_original_files(identifier)
                 assert len(manifest) == 1 and manifest[0]["media_verified"]
@@ -96,10 +97,11 @@ def main():
             client.put("/provided-cookies/media-source.test", json={
                 "content_base64": base64.b64encode(provisioned.encode()).decode(),
             }).raise_for_status()
-            inherited = asyncio.run(submit("no-cookie", "recording-finite.m3u8"))
+            client.delete("/cookies/" + names["admin"]).raise_for_status()
+            inherited = asyncio.run(submit("admin", "recording-finite.m3u8", None))
             job = wait_for_job(client, inherited, "n-m3u8dl-re", "administrator cookie")
             verify_remote_files(job, inspect_original_files(inherited), label="Administrator-provided manifest")
-            invalid_again = asyncio.run(submit("bob", "recording-finite.m3u8"))
+            invalid_again = asyncio.run(submit("bob", "recording-finite.m3u8", names["bob"]))
             assert "cookie" in (wait_failure(client, invalid_again).get("error") or "").lower()
             print("Owner cookie precedence, administrator fallback, 401 status, protected HLS/DASH and remote SHA-256 PASS", flush=True)
         finally:
