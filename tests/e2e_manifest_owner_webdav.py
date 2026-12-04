@@ -10,6 +10,8 @@ import os
 import time
 from types import SimpleNamespace
 
+import httpx
+
 from e2e_live_webdav import api_client, wait_for_job, NC_PASSWORD, WEBDAV_URL
 from e2e_p2_site_webdav import inspect_original_files, verify_remote_files
 from app.job_states import TERMINAL_STATUSES
@@ -40,6 +42,13 @@ def wait_failure(client, identifier):
 
 def main():
     names = {who: scoped_cookie_filename(who, "media-source.test.txt") for who in ("admin", "bob")}
+    # Owner-scoped delivery deliberately requires the destination to exist.
+    # Create it as the actual disposable Nextcloud user, not through Core.
+    folder_url = "http://127.0.0.1:8081/remote.php/dav/files/admin/Manifest-Owner-E2E"
+    with httpx.Client(auth=("admin", NC_PASSWORD), trust_env=False, timeout=20) as dav:
+        response = dav.request("MKCOL", folder_url)
+        if response.status_code not in (201, 405):
+            raise AssertionError(f"Could not prepare disposable destination: HTTP {response.status_code}")
     with api_client() as client:
         policy = "/engines/n-m3u8dl-re/policy"
         previous = client.get(policy)
