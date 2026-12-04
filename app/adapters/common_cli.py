@@ -79,6 +79,8 @@ async def run_cli(
     is_stopped: CancelCallback | None = None,
     log_cli_output: bool = True,
     isolate_process_group: bool = False,
+    private_env: dict[str, str] | None = None,
+    auth_rejection_marker: str | None = None,
 ) -> list[Path]:
     """Run a CLI and return files only on success.
 
@@ -96,7 +98,7 @@ async def run_cli(
             start_new_session=isolated,
             stdout=asyncio.subprocess.PIPE,
             stderr=asyncio.subprocess.STDOUT,
-            env=downloader_environment(),
+            env={**downloader_environment(), **(private_env or {})},
         )
     except FileNotFoundError as exc:
         raise EngineFailure(EngineFailureKind.MISSING_BINARY, "Download executable not found") from exc
@@ -129,7 +131,18 @@ async def run_cli(
             if raw:
                 line = raw.decode("utf-8", errors="replace").rstrip()
                 category = classify_cli_error(line)
-                if category is not None:
+                if auth_rejection_marker:
+                    # The manifest adapter's isolated native transport emits
+                    # this exact fixed marker only for eligible 401 responses.
+                    # Do not infer vault rejection from other extractor text.
+                    if line == auth_rejection_marker:
+                        category = EngineFailureKind.AUTH_REQUIRED
+                    elif category == EngineFailureKind.AUTH_REQUIRED:
+                        category = None
+                if category is not None and not (
+                    auth_rejection_marker and failure_kind == EngineFailureKind.AUTH_REQUIRED
+                    and category == EngineFailureKind.UNKNOWN
+                ):
                     failure_kind = category
                 if log_cli_output:
                     await on_log(_redact(line))
