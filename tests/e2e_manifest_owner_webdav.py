@@ -1,0 +1,106 @@
+"""Real gateway cookie selection + Core + protected media + disposable WebDAV.
+
+The gateway context is synthetic; this does not exercise signed AppAPI routes
+or real provider accounts. Only generated media and disposable credentials
+are used. Do not print cookie values, credentials or response bodies.
+"""
+import asyncio
+import base64
+import os
+import time
+from types import SimpleNamespace
+
+from e2e_live_webdav import api_client, wait_for_job, NC_PASSWORD, WEBDAV_URL
+from e2e_p2_site_webdav import inspect_original_files, verify_remote_files
+from app.job_states import TERMINAL_STATUSES
+
+os.environ["DOWNLOADER_API_URL"] = "http://127.0.0.1:8080"
+os.environ["DOWNLOADER_API_TOKEN"] = os.environ["APP_API_TOKEN"]
+os.environ["DOWNLOADER_ALLOW_TRUSTED_HTTP"] = "true"
+
+from nextcloud_exapp.main import attach_owner_cookie
+from nextcloud_exapp.user import scoped_cookie_filename
+
+SOURCE = "http://media-source:9000/protected/"
+
+
+def wait_failure(client, identifier):
+    deadline = time.monotonic() + 180
+    while time.monotonic() < deadline:
+        response = client.get("/jobs/" + identifier)
+        response.raise_for_status()
+        job = response.json()
+        if job["status"] == "failed":
+            return job
+        if job["status"] in {"completed", "cancelled"}:
+            raise AssertionError("Unexpected protected-job terminal status")
+        time.sleep(2)
+    raise AssertionError("Protected job timed out")
+
+
+def main():
+    names = {who: scoped_cookie_filename(who, "media-source.txt") for who in ("admin", "bob")}
+    with api_client() as client:
+        policy = "/engines/n-m3u8dl-re/policy"
+        previous = client.get(policy)
+        previous.raise_for_status()
+        enabled = previous.json()["enabled"]
+        created_jobs = []
+        try:
+            client.put(policy, json={"enabled": True}).raise_for_status()
+            for who, value in (("admin", "accepted"), ("bob", "rejected")):
+                content = ("# Netscape HTTP Cookie File\n"
+                           f"media-source\tFALSE\t/protected/\tFALSE\t0\tfixture_auth\t{value}\n")
+                response = client.put("/cookies/" + names[who], json={
+                    "content_base64": base64.b64encode(content.encode()).decode(),
+                })
+                response.raise_for_status()
+
+            async def submit(who, filename):
+                payload = {
+                    "url": SOURCE + filename, "engine": "n-m3u8dl-re", "owner_id": who,
+                    "overrides": {"quality": "best", "container": "mp4"},
+                    "delivery": {"mode": "webdav", "webdav_url": WEBDAV_URL,
+                                 "username": "admin", "app_password": NC_PASSWORD,
+                                 "folder": "Manifest-Owner-E2E"},
+                }
+                await attach_owner_cookie(SimpleNamespace(user_id=who), payload)
+                expected = names.get(who)
+                assert payload["overrides"].get("cookies_file") == expected
+                response = client.post("/jobs", json=payload)
+                assert response.status_code == 202, "Protected manifest submission failed"
+                identifier = response.json()["id"]
+                created_jobs.append(identifier)
+                return identifier
+
+            missing = asyncio.run(submit("no-cookie", "recording-finite.m3u8"))
+            failed = wait_failure(client, missing)
+            assert "authentication" in (failed.get("error") or "").lower()
+            invalid = asyncio.run(submit("bob", "recording-finite.m3u8"))
+            failed = wait_failure(client, invalid)
+            assert "cookie" in (failed.get("error") or "").lower()
+            rows = client.get("/cookies")
+            rows.raise_for_status()
+            flags = {row["filename"]: row.get("authentication_status") for row in rows.json()}
+            assert flags[names["bob"]] == "expired_or_invalid"
+            assert flags[names["admin"]] != "expired_or_invalid"
+
+            for name in ("recording-finite.m3u8", "manifest.mpd"):
+                identifier = asyncio.run(submit("admin", name))
+                job = wait_for_job(client, identifier, "n-m3u8dl-re", "owner cookie")
+                manifest = inspect_original_files(identifier)
+                assert len(manifest) == 1 and manifest[0]["media_verified"]
+                verify_remote_files(job, manifest, label="Authenticated manifest")
+            print("Owner-scoped gateway selection, 401 status, protected HLS/DASH and remote SHA-256 PASS", flush=True)
+        finally:
+            for identifier in created_jobs:
+                current = client.get("/jobs/" + identifier)
+                if current.status_code == 200 and current.json()["status"] not in TERMINAL_STATUSES:
+                    client.post("/jobs/" + identifier + "/cancel")
+            for filename in names.values():
+                client.delete("/cookies/" + filename)
+            client.put(policy, json={"enabled": enabled}).raise_for_status()
+
+
+if __name__ == "__main__":
+    main()
