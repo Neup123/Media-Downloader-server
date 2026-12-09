@@ -32,6 +32,9 @@ def test_process_environment_removes_all_case_variants_without_mutating_source()
         "AlL_PrOxY": "socks5://example.test",
         "FTP_PROXY": "http://example.test",
         "NO_PROXY": "*",
+        "BUNDLE_HTTPS_PROXY": "http://example.test",
+        "wss_proxy": "http://example.test",
+        "NODE_USE_ENV_PROXY": "1",
         "APP_API_TOKEN": "test-token",
         "PATH": "/usr/bin",
     }
