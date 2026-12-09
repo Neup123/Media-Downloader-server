@@ -150,8 +150,19 @@ The existing aria2 Debian track was audited and needed no implementation
 change: runtime trixie apt-policy discovery, `dpkg --compare-versions`, exact
 Dockerfile candidate pin replacement, fixture tests and the combined WebDAV
 gate already exist. This demonstration did not propose an aria2 version bump.
-Production merge/GHCR/release and a real newer-version transition remain
-undemonstrated. `DOWNLOADER_AUTOMATED_RELEASES_APPROVED` remains untouched and
+The [8 December 2026 candidate run](https://github.com/Neup123/Media-Downloader-server/actions/runs/48137231091)
+accepted real upgrades of yt-dlp from `2026.11.23` to `2026.12.6` and gallery-dl
+from `1.32.21` to `1.32.22`. The successful gate checked version provenance,
+ran Python tests, built the runtime image, and verified WebDAV delivery by
+SHA-256, restart persistence and re-delivery on disposable Nextcloud. The
+workflow created [PR #263](https://github.com/Neup123/Media-Downloader-server/pull/263)
+from the accepted pins. That PR was merged manually. The merged commit passed
+[Test](https://github.com/Neup123/Media-Downloader-server/actions/runs/48407202874)
+and [Live Nextcloud WebDAV E2E](https://github.com/Neup123/Media-Downloader-server/actions/runs/48407202980).
+The candidate's automated merge and release steps were skipped. Automated
+promotion, GHCR publication and patch release remain undemonstrated.
+
+`DOWNLOADER_AUTOMATED_RELEASES_APPROVED` remains untouched and
 unset. Core #9/#72 target-host egress and #63 P2 legal-site acceptance remain
 outstanding; svtplay-dl and get-sauce stay excluded from unattended promotion.
 Issue #20 stays open.
