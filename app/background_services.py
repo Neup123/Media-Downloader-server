@@ -211,6 +211,10 @@ class BackgroundServices:
                     if service.process.returncode is not None:
                         raise RuntimeError("service process exited before readiness")
                     await asyncio.sleep(.2)
+            # Readiness is asynchronous: permission may be revoked while the
+            # probe is in flight, even when that probe succeeds.
+            if self.closed or self.mode(name) == "off":
+                raise RuntimeError("start revoked by owner")
             if service.process.returncode is not None:
                 raise RuntimeError("process exited during readiness")
             service.transition(ServiceState.RUNNING)

@@ -204,6 +204,33 @@ def test_readiness_phase_precedes_wait_and_cancellation_reaps_child(client, sett
     asyncio.run(run())
 
 
+@pytest.mark.parametrize("revocation", ["off", "shutdown"])
+def test_revocation_while_readiness_succeeds_reaps_child(client, settings, monkeypatch, revocation):
+    async def run():
+        manager, ids = setup_service(client, settings)
+        child = None
+
+        async def ready_after_revocation(name):
+            nonlocal child
+            child = manager.services[name].process
+            if revocation == "off":
+                set_mode(manager, "off")
+            else:
+                manager.closed = True
+            return True
+
+        monkeypatch.setattr(manager, "ready", ready_after_revocation)
+        try:
+            with pytest.raises(RuntimeError, match="start revoked"):
+                await manager.acquire("cobalt", ids[0])
+            assert child is not None and child.returncode is not None
+            assert manager.services["cobalt"].process is None
+            assert not manager.services["cobalt"].users
+        finally:
+            await manager.close()
+    asyncio.run(run())
+
+
 def test_stop_timeout_escalates_without_failing_completed_job(client, settings, monkeypatch):
     class StubbornProcess:
         returncode = None
