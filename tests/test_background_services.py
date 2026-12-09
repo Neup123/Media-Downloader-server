@@ -241,6 +241,9 @@ def test_close_retries_stop_if_idle_stop_is_cancelled(client, settings, monkeypa
             returncode = None
             waits = 0
 
+            def terminate(self):
+                pass
+
             async def wait(self):
                 self.waits += 1
                 if self.waits == 1:
@@ -254,7 +257,7 @@ def test_close_retries_stop_if_idle_stop_is_cancelled(client, settings, monkeypa
         service.process = child
         service.transition(ServiceState.STARTING)
         service.transition(ServiceState.RUNNING)
-        monkeypatch.setattr("app.background_services.os.killpg", lambda pid, sig: None)
+        monkeypatch.setattr("app.background_services.os.killpg", lambda pid, sig: None, raising=False)
         service.idle = asyncio.create_task(manager._idle_stop("cobalt", ids[0]))
         await asyncio.wait_for(entered.wait(), 2)
         await manager.close()
