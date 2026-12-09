@@ -85,9 +85,11 @@ def main():
             missing = asyncio.run(submit("admin", "recording-finite.m3u8", None))
             failed = wait_failure(client, missing)
             assert "authentication" in (failed.get("error") or "").lower()
+            assert failed.get("failure_reason") == "cookie_auth_required"
             invalid = asyncio.run(submit("bob", "recording-finite.m3u8", names["bob"]))
             failed = wait_failure(client, invalid)
             assert "cookie" in (failed.get("error") or "").lower()
+            assert failed.get("failure_reason") == "cookie_auth_required"
             upload("admin", "accepted")
             rows = client.get("/cookies")
             rows.raise_for_status()
@@ -98,6 +100,7 @@ def main():
             for name in ("recording-finite.m3u8", "manifest.mpd"):
                 identifier = asyncio.run(submit("admin", name, names["admin"]))
                 job = wait_for_job(client, identifier, "n-m3u8dl-re", "owner cookie")
+                assert job.get("failure_reason") is None
                 manifest = inspect_original_files(identifier)
                 assert len(manifest) == 1 and manifest[0]["media_verified"]
                 verify_remote_files(job, manifest, label="Authenticated manifest")
