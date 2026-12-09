@@ -211,6 +211,10 @@ class BackgroundServices:
                     if service.process.returncode is not None:
                         raise RuntimeError("service process exited before readiness")
                     await asyncio.sleep(.2)
+            # Readiness is asynchronous: permission may be revoked while the
+            # probe is in flight, even when that probe succeeds.
+            if self.closed or self.mode(name) == "off":
+                raise RuntimeError("start revoked by owner")
             if service.process.returncode is not None:
                 raise RuntimeError("process exited during readiness")
             service.transition(ServiceState.RUNNING)
@@ -260,6 +264,12 @@ class BackgroundServices:
                 await asyncio.wait_for(asyncio.shield(service.reader), self.stop_timeout)
             service.process = None
             service.transition(ServiceState.STOPPED)
+        except asyncio.CancelledError:
+            # Shutdown can cancel an idle-stop task while it owns the lock.
+            # Preserve the handle and leave a retryable state for close().
+            service.error = "Service stop interrupted; cleanup will be retried"
+            service.transition(ServiceState.RUNNING if process.returncode is None else ServiceState.STOPPED)
+            raise
         except Exception as exc:
             service.error = f"Service stop failed: {type(exc).__name__}"
             self.log(name, service.error)

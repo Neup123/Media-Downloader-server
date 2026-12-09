@@ -204,6 +204,71 @@ def test_readiness_phase_precedes_wait_and_cancellation_reaps_child(client, sett
     asyncio.run(run())
 
 
+@pytest.mark.parametrize("revocation", ["off", "shutdown"])
+def test_revocation_while_readiness_succeeds_reaps_child(client, settings, monkeypatch, revocation):
+    async def run():
+        manager, ids = setup_service(client, settings)
+        child = None
+
+        async def ready_after_revocation(name):
+            nonlocal child
+            child = manager.services[name].process
+            if revocation == "off":
+                set_mode(manager, "off")
+            else:
+                manager.closed = True
+            return True
+
+        monkeypatch.setattr(manager, "ready", ready_after_revocation)
+        try:
+            with pytest.raises(RuntimeError, match="start revoked"):
+                await manager.acquire("cobalt", ids[0])
+            assert child is not None and child.returncode is not None
+            assert manager.services["cobalt"].process is None
+            assert not manager.services["cobalt"].users
+        finally:
+            await manager.close()
+    asyncio.run(run())
+
+
+def test_close_retries_stop_if_idle_stop_is_cancelled(client, settings, monkeypatch):
+    async def run():
+        manager, ids = setup_service(client, settings, grace=0)
+        entered = asyncio.Event()
+
+        class Process:
+            pid = 987654
+            returncode = None
+            waits = 0
+
+            def terminate(self):
+                pass
+
+            async def wait(self):
+                self.waits += 1
+                if self.waits == 1:
+                    entered.set()
+                    await asyncio.Future()
+                self.returncode = 0
+                return self.returncode
+
+        child = Process()
+        service = manager.services["cobalt"]
+        service.process = child
+        service.transition(ServiceState.STARTING)
+        service.transition(ServiceState.RUNNING)
+        monkeypatch.setattr("app.background_services.os.killpg", lambda pid, sig: None, raising=False)
+        service.idle = asyncio.create_task(manager._idle_stop("cobalt", ids[0]))
+        await asyncio.wait_for(entered.wait(), 2)
+        await manager.close()
+        assert child.waits == 2
+        assert child.returncode == 0
+        assert service.process is None
+        assert service.state == ServiceState.STOPPED
+
+    asyncio.run(run())
+
+
 def test_stop_timeout_escalates_without_failing_completed_job(client, settings, monkeypatch):
     class StubbornProcess:
         returncode = None
