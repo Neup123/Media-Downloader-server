@@ -231,6 +231,41 @@ def test_revocation_while_readiness_succeeds_reaps_child(client, settings, monke
     asyncio.run(run())
 
 
+def test_close_retries_stop_if_idle_stop_is_cancelled(client, settings, monkeypatch):
+    async def run():
+        manager, ids = setup_service(client, settings, grace=0)
+        entered = asyncio.Event()
+
+        class Process:
+            pid = 987654
+            returncode = None
+            waits = 0
+
+            async def wait(self):
+                self.waits += 1
+                if self.waits == 1:
+                    entered.set()
+                    await asyncio.Future()
+                self.returncode = 0
+                return self.returncode
+
+        child = Process()
+        service = manager.services["cobalt"]
+        service.process = child
+        service.transition(ServiceState.STARTING)
+        service.transition(ServiceState.RUNNING)
+        monkeypatch.setattr("app.background_services.os.killpg", lambda pid, sig: None)
+        service.idle = asyncio.create_task(manager._idle_stop("cobalt", ids[0]))
+        await asyncio.wait_for(entered.wait(), 2)
+        await manager.close()
+        assert child.waits == 2
+        assert child.returncode == 0
+        assert service.process is None
+        assert service.state == ServiceState.STOPPED
+
+    asyncio.run(run())
+
+
 def test_stop_timeout_escalates_without_failing_completed_job(client, settings, monkeypatch):
     class StubbornProcess:
         returncode = None
