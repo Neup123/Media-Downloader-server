@@ -99,6 +99,10 @@ def transition_job(
         next_progress = {**(job.progress or {}), "state": str(target)}
     job.status = str(target)
     job.progress = next_progress
+    # The structured failure reason belongs only to a failed attempt. It is
+    # discarded by the same transition path that handles retry and recovery.
+    if target != JobStatus.FAILED:
+        job.failure_reason = None
     if target in TERMINAL_STATUSES:
         from app.db import utcnow
         job.stop_requested = False

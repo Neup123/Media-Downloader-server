@@ -249,6 +249,7 @@ class JobOut(BaseModel):
     output_files: list[dict[str, Any]]
     log_text: str
     error: str | None
+    failure_reason: Literal["cookie_auth_required"] | None = None
     cancel_requested: bool
     stop_requested: bool = False
     can_stop: bool = False

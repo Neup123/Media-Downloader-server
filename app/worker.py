@@ -28,7 +28,7 @@ from app.redaction import _redact
 from app.engine_registry import ENGINE_DEFAULTS, ENGINE_DESCRIPTIONS, ENGINE_SETTING_KEYS
 from app.engine_gate import disabled_engines, engine_permitted
 from app.cookies import CookieAuthenticationRejected, provided_cookie_for_url
-from app.user_failures import user_failure_message
+from app.user_failures import user_failure_message, user_failure_reason
 from app.security import preflight_source_dns
 
 
@@ -519,6 +519,9 @@ class JobWorker:
                         exc, during_delivery=was_delivering,
                         engine_deadline=expired_engine_deadline,
                         cookie_guidance=cookie_guidance,
+                    )
+                    current.failure_reason = user_failure_reason(
+                        exc, during_delivery=was_delivering, cookie_guidance=cookie_guidance,
                     )
                     current.finished_at = utcnow()
                     append_log(current, f"Job failed: {message}")

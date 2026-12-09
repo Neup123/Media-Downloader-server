@@ -10,6 +10,15 @@ from app.engine_registry import ENGINE_NAMES
 from app.security import SourceResolutionError, UnsafeUrlError
 
 
+def user_failure_reason(error: Exception, *, during_delivery: bool = False,
+                        cookie_guidance: Literal["selected", "available"] | None = None) -> str | None:
+    """Expose only typed, actionable authentication evidence; never raw text."""
+    if (not during_delivery and cookie_guidance in {"selected", "available"}
+            and isinstance(error, EngineFailure) and error.kind == EngineFailureKind.AUTH_REQUIRED):
+        return "cookie_auth_required"
+    return None
+
+
 def user_failure_message(
     error: Exception, *, during_delivery: bool = False,
     engine_deadline: tuple[str, int] | None = None,
@@ -53,7 +62,7 @@ def user_failure_message(
     if during_delivery:
         return "The download finished, but the file could not be saved. Check your destination."
     if isinstance(error, EngineFailure):
-        if error.kind == EngineFailureKind.AUTH_REQUIRED:
+        if user_failure_reason(error, during_delivery=during_delivery, cookie_guidance=cookie_guidance):
             if cookie_guidance == "selected":
                 return (
                     "The source requires valid authentication. Check your account and "
