@@ -31,3 +31,18 @@ single admission path, not duplicate it.
 Do not claim the original stack or any umbrella issue complete until
 all linked acceptance criteria and exact-head checks pass. Existing
 #227 watch and #230 Streamlink adapter are already on main.
+
+## #155 remaining provider and preview boundary
+
+Administrative disable also blocks explicitly selected yt-dlp/gallery-dl
+preview and aria2 manifest inspection before starting a subprocess or RPC
+request (HTTP 409, fixed detail, no missing-user-requirement hint). Uses
+`engine_permitted`; no new stored state or policy writer. The existing
+bounded direct-file HEAD is a separate metadata operation, not an engine
+activation. Tests exercise actual authenticated API routes with mocked
+extractor/DNS/RPC boundaries and policy disable/re-enable; they do not prove
+provider recognition or live credential acceptance.
+
+Provider-specific recognition and linked settings hints are separate from
+this administrative disable check. The tests use mock inspection boundaries
+and do not establish credential validity or support for a real provider.
