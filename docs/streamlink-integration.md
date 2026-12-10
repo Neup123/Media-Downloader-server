@@ -21,9 +21,10 @@ nonstandard ports and look-alike hostnames never receive the offer.
 
 This is a presentation hint after the existing bounded preview, not a second
 network probe and not a promise that the source will still be live when a job
-starts. The current standalone explicit recording API and graceful Stop path
-are unchanged. Provider authentication, owner-scoped submission and native
-Nextcloud controls remain separate acceptance gates.
+starts. The explicit engine selection and graceful Stop path are unchanged.
+Exact Twitch/YouTube page shapes may be submitted with an owner and normal
+delivery settings; arbitrary URLs remain standalone-only. Provider
+authentication and native Nextcloud controls remain separate acceptance gates.
 
 Local CLI lifecycle (shared `app/adapters/common_cli.py`):
 
@@ -35,8 +36,9 @@ Local CLI lifecycle (shared `app/adapters/common_cli.py`):
 | Stop timeout / other error | Terminate and fail | No delivery |
 
 The worker owns the durable Stop request and existing job transitions; the
-adapter does not write job state. Standalone Stop is wired; native Nextcloud
-and provider requirements remain gated. The adapter parses the local recording
+adapter does not write job state. Stop applies to standalone and owner-scoped
+recordings through the same conditional writer. Native Nextcloud controls and
+provider requirements remain gated. The adapter parses the local recording
 with bounded FFprobe and returns a filename matching its detected container.
 
 ## Acceptance and installation
@@ -55,8 +57,8 @@ provider, credentials, native Nextcloud UI or target egress is tested. Those are
 
 ## Operator use
 
-Explicit standalone jobs can be enabled by an administrator. Stop finalizes
+Explicit recording jobs can be enabled by an administrator. Stop finalizes
 playable bytes and proceeds through verified delivery; Cancel discards
 unverified output. The installed binary alone is not evidence that an engine
-is enabled or a public provider recording succeeds. Native submission and Live
-labels still must consume the bounded preview offer without duplicating the engine.
+is enabled or a public provider recording succeeds. Native controls still must
+consume the bounded preview offer without duplicating the engine.
