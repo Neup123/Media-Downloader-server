@@ -25,7 +25,7 @@ from app.db import CookieAuthRejection, EngineSetting, Job, append_log, get_queu
 from app.job_states import JobStatus, TERMINAL_STATUSES, ACTIVE_STATUSES, ENGINE_PROGRESS_STATUSES, InvalidJobTransition, transition_job
 from app.delivery import deliver_files
 from app.redaction import _redact
-from app.engine_registry import ENGINE_DEFAULTS, ENGINE_DESCRIPTIONS
+from app.engine_registry import ENGINE_DEFAULTS, ENGINE_DESCRIPTIONS, ENGINE_SETTING_KEYS
 from app.engine_gate import disabled_engines, engine_permitted
 from app.cookies import CookieAuthenticationRejected, provided_cookie_for_url
 from app.user_failures import user_failure_message
