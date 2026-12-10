@@ -126,4 +126,9 @@ delivery succeeded. Wait for verified terminal output. Cancel discards the
 current recording instead. An interruption after Stop never silently
 restarts a new recording; only verified completed manifests can be delivered.
 The existing timeout still applies. Explicit retry is a new recording, not
-continuation. No automatic live detection, credentials or Nextcloud UI yet.
+continuation. Credentials and Nextcloud submission are not enabled by this
+slice. When policy is enabled, the existing preview endpoint adds
+`recording_engine: streamlink` only after a Twitch/YouTube page shape,
+extractor identity and positive live metadata all agree. This is a client hint,
+not proof that the provider will accept the eventual recording. VODs,
+playlists, disabled policy and look-alike hosts do not receive the offer.
