@@ -335,7 +335,7 @@ class JobWorker:
             # or return the administrator's filename in the job.
             cookie_dir = self.settings.data_dir / "cookies"
             if (not existing_files and owner_id is not None
-                    and engine in {"yt-dlp", "gallery-dl", "you-get"}
+                    and engine in {"yt-dlp", "gallery-dl", "you-get", "streamlink", "n-m3u8dl-re"}
                     and not overrides.get("cookies_file") and "gallery_items" not in overrides and "gallery_item_ids" not in overrides):
                 provided = provided_cookie_for_url(self.settings.data_dir, url)
                 if provided is not None:
@@ -394,8 +394,10 @@ class JobWorker:
                 elif engine == "n-m3u8dl-re":
                     files = await run_manifest(
                         executable="N_m3u8DL-RE", url=url, workdir=workdir,
-                        settings={**global_settings, **overrides},
+                        settings={key: value for key, value in {**global_settings, **overrides}.items() if key != "cookies_file"},
                         on_progress=on_progress, on_log=on_log, is_cancelled=is_cancelled,
+                        cookie_dir=cookie_dir, cookies_file=overrides.get("cookies_file"),
+                        encryption_key=self.settings.encryption_key,
                     )
                 elif engine == "streamlink":
                     files = await run_streamlink(

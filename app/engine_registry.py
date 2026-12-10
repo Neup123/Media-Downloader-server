@@ -184,6 +184,7 @@ ENGINE_REGISTRY: dict[str, dict[str, Any]] = {
         ],
     },
     "n-m3u8dl-re": {
+        "additional_settings": ("cookies_file",),
         "label": "N_m3u8DL-RE",
         "role": "Raw HLS and DASH manifest downloads",
         "priority": "P2",

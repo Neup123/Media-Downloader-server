@@ -297,6 +297,7 @@ class EngineOptionFieldOut(BaseModel):
 class EngineOptionsOut(BaseModel):
     engine: EngineName
     fields: list[EngineOptionFieldOut]
+    capabilities: list[str] | None = None
 
 
 class EngineSettingsOut(BaseModel):

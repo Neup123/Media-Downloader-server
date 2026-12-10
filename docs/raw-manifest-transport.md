@@ -11,9 +11,13 @@ redirect recursion. The MIT upstream license accompanies the installed
 binary. No upstream source release is represented as unmodified.
 
 No raw credentials/headers, decryption keys or custom executable flags are
-accepted by the Core manifest adapter. Cookie forwarding is not enabled by
-this patch; it requires a per-origin/path-scoped transport and actual
-authentication tests. Kernel egress isolation remains mandatory on the target
+accepted by the Core manifest adapter. A selected encrypted Netscape cookie
+export is materialized in a private temporary file for one process only.
+The patched transport applies its cookies only to the initial origin (scheme,
+host and port), honoring cookie path, expiry and Secure flags; redirects or
+segments at a different origin never receive them. The file is deleted when
+the process exits. Different-origin CDN resources that require credentials are
+not supported by this conservative policy. Kernel egress isolation remains mandatory on the target
 host (#72); this patch is not a substitute for SSRF protection, and does not
 claim a full source parser sandbox. The engine remains disabled by default.
 

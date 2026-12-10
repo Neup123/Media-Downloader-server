@@ -1160,6 +1160,7 @@ components:
       properties:
         engine: { type: string, enum: [yt-dlp, aria2c, gallery-dl, generic, you-get, svtplay-dl, get-sauce, streamlink, n-m3u8dl-re] }
         fields: { type: array, items: { $ref: '#/components/schemas/EngineOptionFieldOut' } }
+        capabilities: { type: array, items: { type: string }, description: Optional engine capabilities advertised by the server. }
     EngineSettingsOut:
       type: object
       required: [engine, settings]
