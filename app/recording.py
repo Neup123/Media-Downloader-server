@@ -13,7 +13,7 @@ from app.job_states import JobStatus
 
 
 def can_request_stop(job: Job) -> bool:
-    return (job.engine == "streamlink" and job.owner_id is None
+    return (job.engine == "streamlink"
             and job.status == JobStatus.DOWNLOADING
             and not job.cancel_requested and not job.stop_requested)
 
@@ -21,14 +21,14 @@ def can_request_stop(job: Job) -> bool:
 def request_recording_stop(session: Session, job_id: str) -> Job | None:
     # Conditional SQL write preserves concurrent progress and cancellation.
     result = session.execute(update(Job).where(
-        Job.id == job_id, Job.engine == "streamlink", Job.owner_id.is_(None),
+        Job.id == job_id, Job.engine == "streamlink",
         Job.status == JobStatus.DOWNLOADING,
         Job.cancel_requested.is_(False), Job.stop_requested.is_(False),
     ).values(stop_requested=True, updated_at=utcnow()))
     session.commit()
     job = session.get(Job, job_id, populate_existing=True)
     if job and (result.rowcount == 1 or (
-        job.engine == "streamlink" and job.owner_id is None
+        job.engine == "streamlink"
         and job.status == JobStatus.DOWNLOADING and job.stop_requested
         and not job.cancel_requested
     )):
