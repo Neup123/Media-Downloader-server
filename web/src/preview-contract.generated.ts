@@ -57,6 +57,7 @@ export interface MediaPreviewOut {
   ordering: 'source';
   has_more: boolean;
   next_offset: number | null;
+  recording_engine?: 'streamlink' | null;
   size_bytes?: number | null;
   size_estimate_bytes?: number | null;
 }
