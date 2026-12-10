@@ -507,7 +507,10 @@ class JobWorker:
                         current.progress = {**(current.progress or {}),
                                             "partial_delivery": True,
                                             "verified_file_count": len(current.output_files)}
-                    current.error = user_failure_message(exc, during_delivery=was_delivering)
+                    current.error = user_failure_message(
+                        exc, during_delivery=was_delivering,
+                        cookie_guidance=cookie_guidance,
+                    )
                     current.finished_at = utcnow()
                     append_log(current, f"Job failed: {message}")
                     session.commit()

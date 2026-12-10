@@ -2,13 +2,17 @@
 from __future__ import annotations
 
 import asyncio
+from typing import Literal
 
 from app.delivery import DeliveryError
 from app.engine_failures import EngineFailure, EngineFailureKind
 from app.security import SourceResolutionError, UnsafeUrlError
 
 
-def user_failure_message(error: Exception, *, during_delivery: bool = False) -> str:
+def user_failure_message(
+    error: Exception, *, during_delivery: bool = False,
+    cookie_guidance: Literal["selected", "available"] | None = None,
+) -> str:
     """Return a bounded user message without reflecting raw engine/stdout/URL text.
 
     Typed engine failures contribute only a fixed category. The only inspected
@@ -34,6 +38,17 @@ def user_failure_message(error: Exception, *, during_delivery: bool = False) -> 
     if during_delivery:
         return "The download finished, but the file could not be saved. Check your destination."
     if isinstance(error, EngineFailure):
+        if error.kind == EngineFailureKind.AUTH_REQUIRED:
+            if cookie_guidance == "selected":
+                return (
+                    "The source requires valid authentication. Check your account and "
+                    "replace your selected cookie file in cookie settings before retrying."
+                )
+            if cookie_guidance == "available":
+                return (
+                    "The source requires valid authentication. Check your account, "
+                    "add or update your own cookies in cookie settings, or ask the administrator."
+                )
         messages = {
             EngineFailureKind.MISSING_BINARY: "The download engine is not installed. Contact the administrator.",
             EngineFailureKind.NO_OUTPUT: "The download engine returned no file. Check the source link.",
