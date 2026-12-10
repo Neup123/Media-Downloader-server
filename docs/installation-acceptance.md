@@ -118,3 +118,9 @@ Core routes. It verifies that enabled policy plus matching Twitch/YouTube live
 identity adds the optional response field, while disabled policy, VOD,
 playlists, conflicting metadata and look-alike URLs do not. It does not
 contact Twitch/YouTube, validate credentials or prove provider recording.
+
+Owner-scoped admission accepts only an explicit Streamlink engine plus an exact
+supported provider page shape and normal delivery contract. The unit test
+checks rejection for arbitrary owner URLs, accepted owner creation, `can_stop`,
+idempotent Stop and the unchanged terminal reset behavior. It does not execute
+a provider request or mutate a real Nextcloud account.
