@@ -46,6 +46,45 @@ def test_explicit_opt_in_and_stop_api(client, auth_headers):
     assert client.post(stop, headers=auth_headers).status_code == 409
 
 
+def test_owner_scoped_provider_recording_uses_same_graceful_stop(client, auth_headers):
+    assert client.put(
+        "/api/v1/engines/streamlink/policy", headers=auth_headers, json={"enabled": True},
+    ).status_code == 200
+    body = {
+        "engine": "streamlink",
+        "url": "https://www.youtube.com/watch?v=abcdefghijk",
+        "owner_id": "alice",
+        "delivery": {
+            "mode": "webdav",
+            "webdav_url": "https://cloud.example.org/remote.php/dav/files/alice",
+            "username": "alice",
+            "app_password": "synthetic",
+        },
+    }
+    rejected = client.post(
+        "/api/v1/jobs", headers=auth_headers,
+        json={**body, "url": "https://example.org/live"},
+    )
+    assert rejected.status_code == 422
+    assert rejected.json()["detail"] == "This recording source is not available for per-user downloads"
+    accepted = client.post("/api/v1/jobs", headers=auth_headers, json=body)
+    assert accepted.status_code == 202, accepted.text
+    job_id = accepted.json()["id"]
+    with client.app.state.session_factory() as session:
+        job = session.get(Job, job_id)
+        assert job.owner_id == "alice" and job.engine == "streamlink"
+        job.status = "downloading"
+        session.commit()
+    assert client.get(f"/api/v1/jobs/{job_id}", headers=auth_headers).json()["can_stop"]
+    for _ in range(2):
+        result = client.post(f"/api/v1/jobs/{job_id}/stop", headers=auth_headers)
+        assert result.status_code == 200
+        assert result.json()["stop_requested"] and not result.json()["can_stop"]
+    cancelled = client.post(f"/api/v1/jobs/{job_id}/cancel", headers=auth_headers)
+    assert cancelled.status_code == 200
+    assert not cancelled.json()["stop_requested"] and not cancelled.json()["can_stop"]
+
+
 @pytest.mark.parametrize("verified", [False, True])
 def test_interrupted_stop_never_starts_new_recording(settings, client, auth_headers, monkeypatch, verified):
     job_id = enabled_job(client, auth_headers)
