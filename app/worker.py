@@ -17,6 +17,7 @@ from app.adapters.svtplay import run_svtplay
 from app.adapters.get_sauce import run_get_sauce
 from app.adapters.yt_dlp import run_ytdlp
 from app.adapters.streamlink import run_streamlink
+from app.adapters.raw_manifest import run_manifest
 from app.completion import WorkspaceRecoveryState, inspect_workspace_recovery, save_completed_files
 from app.config import Settings
 from app.db import EngineSetting, Job, append_log, get_queued_jobs, utcnow
@@ -388,6 +389,12 @@ class JobWorker:
                     files = await run_svtplay(
                         executable="svtplay-dl", url=url, workdir=workdir,
                         global_settings=global_settings, overrides=overrides,
+                        on_progress=on_progress, on_log=on_log, is_cancelled=is_cancelled,
+                    )
+                elif engine == "n-m3u8dl-re":
+                    files = await run_manifest(
+                        executable="N_m3u8DL-RE", url=url, workdir=workdir,
+                        settings={**global_settings, **overrides},
                         on_progress=on_progress, on_log=on_log, is_cancelled=is_cancelled,
                     )
                 elif engine == "streamlink":

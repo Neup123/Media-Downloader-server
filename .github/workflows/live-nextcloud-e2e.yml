@@ -16,6 +16,7 @@ on:
       - "tests/e2e_live_webdav.py"
       - "tests/e2e_p2_site_webdav.py"
       - "tests/e2e_streamlink_webdav.py"
+      - "tests/e2e_raw_manifest_webdav.py"
       - "tests/e2e_standalone_compose.py"
       - "tests/e2e_browser_engine_settings.py"
       - "tests/test_browser_option_mapping_contract.py"
@@ -144,6 +145,11 @@ jobs:
             /fixtures/recording.m3u8
           cp fixture/recording.m3u8 fixture/recording-finite.m3u8
           sed -i '/^#EXT-X-ENDLIST/d' fixture/recording.m3u8
+          docker run --rm --user 0 --volume "$PWD/fixture:/fixtures" \
+            --entrypoint ffmpeg downloader-server:local \
+            -hide_banner -loglevel error -f lavfi -i "color=c=green:s=160x120:r=10:d=6" \
+            -f lavfi -i "sine=frequency=440:duration=6" -c:v libx264 -g 10 \
+            -c:a aac -shortest -f dash -seg_duration 1 /fixtures/manifest.mpd
 
       - name: Create ephemeral test credentials
         run: |
@@ -196,6 +202,11 @@ jobs:
 
       - name: Verify finite HLS recording completes naturally with manifest and WebDAV readback
         run: python tests/e2e_streamlink_webdav.py
+        env:
+          PYTHONPATH: .
+
+      - name: Verify raw HLS and DASH jobs deliver one playable file to Nextcloud
+        run: python tests/e2e_raw_manifest_webdav.py
         env:
           PYTHONPATH: .
 

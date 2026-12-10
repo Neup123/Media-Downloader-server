@@ -77,6 +77,8 @@ async def run_cli(
     on_log: LogCallback,
     is_cancelled: CancelCallback,
     is_stopped: CancelCallback | None = None,
+    log_cli_output: bool = True,
+    isolate_process_group: bool = False,
 ) -> list[Path]:
     """Run a CLI and return files only on success.
 
@@ -87,7 +89,7 @@ async def run_cli(
     """
     workdir.mkdir(parents=True, exist_ok=True)
     await on_log(f"Starting {name}")
-    isolated = is_stopped is not None and os.name == 'posix'
+    isolated = (is_stopped is not None or isolate_process_group) and os.name == 'posix'
     try:
         process = await asyncio.create_subprocess_exec(
             *argv, cwd=str(workdir), stdin=asyncio.subprocess.DEVNULL,
@@ -129,7 +131,8 @@ async def run_cli(
                 category = classify_cli_error(line)
                 if category is not None:
                     failure_kind = category
-                await on_log(_redact(line))
+                if log_cli_output:
+                    await on_log(_redact(line))
             files = _output_files(workdir)
             downloaded = sum(path.stat().st_size for path in files if path.exists())
             await on_progress({
