@@ -9,7 +9,7 @@ from typing import Any, Awaitable, Callable
 
 from app.adapters.process_env import downloader_environment
 from app.engine_failures import EngineFailure, EngineFailureKind, classify_cli_error
-from app.cookies import materialize_cookie_file
+from app.cookies import cookie_source_path, materialize_cookie_file
 from app.gallery_selection import validate_gallery_selection_settings, validate_gallery_identity_settings
 
 ProgressCallback = Callable[[dict[str, Any]], Awaitable[None]]
@@ -140,12 +140,7 @@ async def run_gallery_dl(
     cookie_name = effective.get("cookies_file") or ""
     cookie_source: Path | None = None
     if cookie_name:
-        if Path(cookie_name).name != cookie_name or cookie_name in {".", ".."} or "\\" in cookie_name:
-            raise ValueError("gallery-dl cookies_file must be a filename inside the service cookies directory")
-        cookie_path = (cookie_dir / cookie_name).resolve()
-        if cookie_path.parent != cookie_dir.resolve() or not cookie_path.is_file():
-            raise ValueError("The selected cookies file does not exist in the service cookies directory")
-        cookie_source = cookie_path
+        cookie_source = cookie_source_path(cookie_dir, cookie_name)
 
     context = materialize_cookie_file(cookie_source, workdir, encryption_key) if cookie_source else nullcontext(None)
     with context as decrypted:

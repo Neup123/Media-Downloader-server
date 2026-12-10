@@ -79,12 +79,30 @@ def materialize_cookie_file(
         yield Path(stream.name)
 
 
+def require_real_cookie_directory(directory: Path) -> Path:
+    """Refuse a redirected vault directory rather than following it."""
+    if directory.is_symlink():
+        raise ValueError("Cookie directory must not be a symlink")
+    return directory
+
+
+def cookie_source_path(directory: Path, filename: str) -> Path:
+    """Only read a regular, non-symlink file directly inside the real vault."""
+    require_real_cookie_directory(directory)
+    if (not isinstance(filename, str) or Path(filename).name != filename
+            or filename in {".", ".."} or "\\" in filename):
+        raise ValueError("cookies_file must be a filename inside the service cookies directory")
+    source = directory / filename
+    if source.is_symlink() or not source.is_file():
+        raise ValueError("The selected cookies file does not exist in the service cookies directory")
+    return source
+
+
 def store_cookie_file(directory: Path, filename: str, content: bytes, encryption_key: str | None) -> None:
     """One atomic encrypted writer for personal and instance-provided cookie files."""
     encrypted = encrypt_cookie(content, encryption_key)
+    require_real_cookie_directory(directory)
     directory.mkdir(parents=True, exist_ok=True)
-    if directory.is_symlink():
-        raise ValueError("Cookie directory must not be a symlink")
     if Path(filename).name != filename or filename in {".", ".."} or "\\" in filename:
         raise ValueError("Invalid cookie filename")
     temporary: Path | None = None

@@ -137,3 +137,38 @@ def test_adapters_use_ephemeral_plaintext_and_cleanup(tmp_path, monkeypatch, eng
     assert len(seen) == 1
     assert not seen[0].exists()
     assert list(tmp_path.glob(".downloader-cookie-*")) == []
+
+
+
+@pytest.mark.parametrize("engine", ["yt-dlp", "gallery-dl", "you-get"])
+@pytest.mark.parametrize("redirect", ["directory", "file"])
+def test_adapters_reject_redirected_cookie_paths_before_starting_process(tmp_path, monkeypatch, engine, redirect):
+    outside = tmp_path / "outside"
+    outside.mkdir()
+    (outside / "session.txt").write_bytes(COOKIE_TEXT)
+    cookie_dir = tmp_path / "cookies"
+    if redirect == "directory":
+        cookie_dir.symlink_to(outside, target_is_directory=True)
+    else:
+        cookie_dir.mkdir()
+        (cookie_dir / "session.txt").symlink_to(outside / "session.txt")
+
+    async def no_spawn(*args, **kwargs):
+        pytest.fail("Engine must not start with a redirected cookie source")
+    async def noop(_):
+        pass
+    async def not_cancelled():
+        return False
+
+    monkeypatch.setattr(asyncio, "create_subprocess_exec", no_spawn)
+    runners = {"yt-dlp": yt_dlp.run_ytdlp, "gallery-dl": gallery_dl.run_gallery_dl,
+               "you-get": you_get.run_you_get}
+    with pytest.raises(ValueError, match="Cookie directory must not be a symlink|selected cookies file does not exist"):
+        asyncio.run(runners[engine](
+            executable="fake-engine", url="https://example.test/media",
+            workdir=tmp_path / "work", cookie_dir=cookie_dir,
+            global_settings={"cookies_file": "session.txt"}, overrides={},
+            encryption_key=None, on_progress=noop, on_log=noop, is_cancelled=not_cancelled,
+        ))
+    assert (outside / "session.txt").read_bytes() == COOKIE_TEXT
+    assert not list(tmp_path.glob(".downloader-cookie-*"))

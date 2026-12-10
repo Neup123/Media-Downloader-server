@@ -7,7 +7,7 @@ from pathlib import Path
 from typing import Any, Awaitable, Callable
 
 from app.adapters.common_cli import run_cli
-from app.cookies import materialize_cookie_file
+from app.cookies import cookie_source_path, materialize_cookie_file
 
 
 def effective_settings(global_settings: dict[str, Any], overrides: dict[str, Any]) -> dict[str, Any]:
@@ -43,10 +43,7 @@ async def run_you_get(
         argv.append("--no-proxy")
     cookie_source: Path | None = None
     if options["cookies_file"]:
-        path = (cookie_dir / options["cookies_file"]).resolve()
-        if path.parent != cookie_dir.resolve() or not path.is_file():
-            raise ValueError("Selected you-get cookie file was not found")
-        cookie_source = path
+        cookie_source = cookie_source_path(cookie_dir, options["cookies_file"])
     context = materialize_cookie_file(cookie_source, workdir, encryption_key) if cookie_source else nullcontext(None)
     with context as decrypted:
         if decrypted is not None:
