@@ -210,6 +210,21 @@ jobs:
         env:
           PYTHONPATH: .
 
+      - name: Check out the exact native gateway integration
+        uses: actions/checkout@v4
+        with:
+          repository: Neup123/downloader-server-nextcloud
+          ref: b93c04be653c61e1aa1f081c8047b1b27beeafda
+          path: gateway-source
+
+      - name: Verify owner cookie selection and protected manifest WebDAV delivery
+        shell: bash
+        run: |
+          set -euo pipefail
+          python -m venv .gateway-test-venv
+          .gateway-test-venv/bin/pip install --require-hashes --only-binary=:all: -r gateway-source/nextcloud_exapp/requirements.hashed.lock
+          PYTHONPATH="$PWD:$PWD/gateway-source" .gateway-test-venv/bin/python tests/e2e_manifest_owner_webdav.py
+
       - name: Preserve actual running UI screenshots
         if: success()
         uses: actions/upload-artifact@v4

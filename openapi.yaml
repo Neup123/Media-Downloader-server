@@ -1160,6 +1160,7 @@ components:
       properties:
         engine: { type: string, enum: [yt-dlp, aria2c, gallery-dl, generic, you-get, svtplay-dl, get-sauce, streamlink, n-m3u8dl-re] }
         fields: { type: array, items: { $ref: '#/components/schemas/EngineOptionFieldOut' } }
+        capabilities: { type: array, items: { type: string }, description: Optional engine capabilities advertised by the server. }
     EngineSettingsOut:
       type: object
       required: [engine, settings]
@@ -1184,6 +1185,10 @@ components:
       properties:
         filename: { type: string }
         size_bytes: { type: integer, minimum: 0 }
+        authentication_status:
+          type: string
+          enum: [expired_or_invalid]
+          description: Present only after typed rejection of the current encrypted generation. Absence means untested, not valid.
     CookieUploadedOut:
       type: object
       required: [filename, size_bytes, stored]

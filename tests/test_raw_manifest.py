@@ -58,3 +58,35 @@ def test_output_boundary_and_private_temp_cleanup(tmp_path, monkeypatch):
         asyncio.run(run_manifest(executable="fixture",url="https://example.org/a.mpd",workdir=work,
             settings={},on_progress=no,on_log=no,is_cancelled=no))
     assert temporary and not temporary[0].exists()
+
+
+def test_cookie_material_is_private_and_cleaned_after_failure(tmp_path, monkeypatch):
+    work = tmp_path / "work"
+    directory = tmp_path / "cookies"
+    directory.mkdir()
+    (directory / "site.txt").write_text("# Netscape HTTP Cookie File\n.example.org\tTRUE\t/\tTRUE\t0\tauth\tcookie-value-unique\n")
+    observed = []
+    async def fake_cli(**kw):
+        path = Path(kw["private_env"]["DOWNLOADER_MANIFEST_COOKIE_FILE"])
+        observed.append(path)
+        assert path.is_file() and path.stat().st_mode & 0o777 == 0o600
+        assert kw["private_env"]["DOWNLOADER_MANIFEST_COOKIE_ORIGIN"] == "https://example.org/"
+        assert "cookie-value-unique" not in repr(kw["argv"])
+        raise RuntimeError("synthetic failure")
+    monkeypatch.setattr("app.adapters.raw_manifest.run_cli", fake_cli)
+    async def no(*args): return False
+    with pytest.raises(RuntimeError, match="synthetic failure"):
+        asyncio.run(run_manifest(executable="fixture", url="https://example.org/a.m3u8?secret=ignored", workdir=work,
+            settings={}, on_progress=no, on_log=no, is_cancelled=no, cookie_dir=directory, cookies_file="site.txt"))
+    assert observed and not observed[0].exists()
+
+
+def test_manifest_cookie_filename_validation(client, auth_headers):
+    capability = client.get("/api/v1/engines/n-m3u8dl-re/options", headers=auth_headers)
+    assert capability.json()["capabilities"] == ["origin-scoped-cookies-v1"]
+    path = "/api/v1/engines/n-m3u8dl-re/policy"
+    assert client.put(path, headers=auth_headers, json={"enabled": True}).status_code == 200
+    for bad in ("../secret", "/etc/passwd", "nested\\file"):
+        result = client.post("/api/v1/jobs", headers=auth_headers,
+            json={"url": "https://example.org/a.m3u8", "engine": "n-m3u8dl-re", "overrides": {"cookies_file": bad}})
+        assert result.status_code == 422

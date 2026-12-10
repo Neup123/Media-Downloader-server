@@ -49,6 +49,21 @@ def test_real_failed_cli_reports_category_not_raw_text(tmp_path):
     assert any("429" in line for line in logs)
 
 
+@pytest.mark.parametrize("output,expected", [
+    ("__DOWNLOADER_MANIFEST_AUTH_401__\nERROR: generic failure", EngineFailureKind.AUTH_REQUIRED),
+    ("ERROR: HTTP status 401", EngineFailureKind.UNKNOWN),
+])
+def test_manifest_trusts_only_explicit_transport_auth_marker(tmp_path, output, expected):
+    async def no_op(_): pass
+    async def no(): return False
+    with pytest.raises(EngineFailure) as caught:
+        asyncio.run(run_cli(name="fixture", argv=[sys.executable, "-c",
+            f"print({output!r}); raise SystemExit(3)"], workdir=tmp_path,
+            on_progress=no_op, on_log=no_op, is_cancelled=no, log_cli_output=False,
+            auth_rejection_marker="__DOWNLOADER_MANIFEST_AUTH_401__"))
+    assert caught.value.kind == expected
+
+
 def test_missing_binary_and_no_output(tmp_path):
     async def no_op(_): pass
     async def no(): return False
