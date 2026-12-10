@@ -2,13 +2,28 @@
 
 Current implementation is a one-shot recording adapter with explicit standalone
 API admission controlled by the existing engine policy (disabled by default).
-Automatic provider detection and native Nextcloud UI remain separate work. The dependency is pinned to Streamlink 8.6.3; see
+Native Nextcloud submission remains separate work. The dependency is pinned to Streamlink 8.6.3; see
 https://pypi.org/project/streamlink/8.6.3/ and
 https://streamlink.github.io/cli.html. Uses the maintained CLI, not a custom
 HLS extractor. The adapter disables local config, plugin cache/sideloading,
 web browser and ambient HTTP proxy configuration. No credentials are accepted
 in this slice. For later vault integration prefer the documented domain-scoped
 Netscape cookie-file option rather than transmitting every cookie to every host.
+
+## Provider offer boundary
+
+The engine remains disabled by default. When an administrator enables it, a
+positive single-video yt-dlp preview may advertise
+`recording_engine: streamlink` only for an exact Twitch channel or YouTube
+video/live URL whose extractor identity and live flags agree. Disabled policy,
+unknown metadata, VOD, playlist, mismatched extractor, HTTP, credentials,
+nonstandard ports and look-alike hostnames never receive the offer.
+
+This is a presentation hint after the existing bounded preview, not a second
+network probe and not a promise that the source will still be live when a job
+starts. The current standalone explicit recording API and graceful Stop path
+are unchanged. Provider authentication, owner-scoped submission and native
+Nextcloud controls remain separate acceptance gates.
 
 Local CLI lifecycle (shared `app/adapters/common_cli.py`):
 
@@ -43,5 +58,5 @@ provider, credentials, native Nextcloud UI or target egress is tested. Those are
 Explicit standalone jobs can be enabled by an administrator. Stop finalizes
 playable bytes and proceeds through verified delivery; Cancel discards
 unverified output. The installed binary alone is not evidence that an engine
-is enabled or a public provider is supported. Public source detection and Live labels must be wired in
-the native and standalone flows without duplicating the engine.
+is enabled or a public provider recording succeeds. Native submission and Live
+labels still must consume the bounded preview offer without duplicating the engine.
