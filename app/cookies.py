@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import base64
+import hashlib
 import binascii
 import os
 import re
@@ -13,6 +14,8 @@ from pathlib import Path
 from typing import Iterator
 
 from cryptography.fernet import Fernet, InvalidToken
+
+from app.engine_failures import EngineFailure, EngineFailureKind
 
 
 def _cipher(encryption_key: str | None) -> Fernet:
@@ -40,7 +43,10 @@ def _looks_like_fernet_token(content: bytes) -> bool:
 
 
 def read_cookie_file(path: Path, encryption_key: str | None) -> bytes:
-    content = path.read_bytes()
+    return _decrypt_cookie(path.read_bytes(), encryption_key)
+
+
+def _decrypt_cookie(content: bytes, encryption_key: str | None) -> bytes:
     # Current Fernet tokens can have no '=' padding. Never treat a token
     # encrypted with an old/different key as a legacy plaintext export.
     encrypted = _looks_like_fernet_token(content) or content.startswith(b"gAAAA")
@@ -57,6 +63,31 @@ def read_cookie_file(path: Path, encryption_key: str | None) -> bytes:
         return content
 
 
+def cookie_auth_fingerprint(content: bytes) -> str | None:
+    """Identify an encrypted upload generation without storing its contents."""
+    return hashlib.sha256(content).hexdigest() if _looks_like_fernet_token(content) else None
+
+
+def current_cookie_auth_fingerprint(path: Path) -> str | None:
+    if path.is_symlink() or not path.is_file():
+        return None
+    try:
+        # A newly uploaded <=1 MB Netscape file expands to <1.4 MB in Fernet.
+        with path.open("rb") as stream:
+            content = stream.read(1_500_001)
+    except OSError:
+        return None
+    return cookie_auth_fingerprint(content) if len(content) <= 1_500_000 else None
+
+
+class CookieAuthenticationRejected(EngineFailure):
+    """Private evidence from the exact encrypted generation actually used."""
+    def __init__(self, source: Path, fingerprint: str):
+        super().__init__(EngineFailureKind.AUTH_REQUIRED, "Engine rejected cookie authentication")
+        self.source = source
+        self.fingerprint = fingerprint
+
+
 @contextmanager
 def materialize_cookie_file(
     source: Path, workdir: Path, encryption_key: str | None,
@@ -66,7 +97,9 @@ def materialize_cookie_file(
     The directory is a unique per-job sibling of the output workdir, so CLI
     output enumeration never mistakes the temporary cookie for a download.
     """
-    content = read_cookie_file(source, encryption_key)
+    encrypted = source.read_bytes()
+    content = _decrypt_cookie(encrypted, encryption_key)
+    fingerprint = cookie_auth_fingerprint(encrypted)
     with tempfile.TemporaryDirectory(
         prefix=f".downloader-cookie-{workdir.name}-", dir=workdir.parent,
     ) as directory:
@@ -76,7 +109,12 @@ def materialize_cookie_file(
             os.chmod(stream.name, 0o600)
             stream.write(content)
             stream.flush()
-        yield Path(stream.name)
+        try:
+            yield Path(stream.name)
+        except EngineFailure as exc:
+            if exc.kind is EngineFailureKind.AUTH_REQUIRED and fingerprint is not None:
+                raise CookieAuthenticationRejected(source, fingerprint) from exc
+            raise
 
 
 def require_real_cookie_directory(directory: Path) -> Path:

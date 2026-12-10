@@ -1185,6 +1185,10 @@ components:
       properties:
         filename: { type: string }
         size_bytes: { type: integer, minimum: 0 }
+        authentication_status:
+          type: string
+          enum: [expired_or_invalid]
+          description: Present only after typed rejection of the current encrypted generation. Absence means untested, not valid.
     CookieUploadedOut:
       type: object
       required: [filename, size_bytes, stored]
