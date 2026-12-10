@@ -100,3 +100,15 @@ jobs:
           docker run --rm --network none --entrypoint python \
             -e PYTHONPATH=/app -v "$PWD/tests/e2e_streamlink_adapter.py:/tmp/e2e_streamlink_adapter.py:ro" \
             downloader-server:test /tmp/e2e_streamlink_adapter.py
+
+      - name: Download and mux synthetic HLS and DASH with pinned manifest CLI
+        run: |
+          docker run --rm --network none --entrypoint python \
+            -e PYTHONPATH=/app -v "$PWD/tests/e2e_raw_manifest.py:/tmp/e2e_raw_manifest.py:ro" \
+            downloader-server:test /tmp/e2e_raw_manifest.py
+
+      - name: Verify native manifest HTTP-only and strict TLS behavior
+        run: |
+          docker run --rm --network none --entrypoint python \
+            -e PYTHONPATH=/app -v "$PWD/tests/e2e_manifest_transport.py:/tmp/e2e_manifest_transport.py:ro" \
+            downloader-server:test /tmp/e2e_manifest_transport.py

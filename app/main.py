@@ -27,6 +27,7 @@ from sqlalchemy.orm import Session
 
 from app.adapters.aria2 import Aria2Rpc
 from app.adapters.streamlink import live_page_provider, recording_offer
+from app.adapters.raw_manifest import is_manifest_url, effective_settings as manifest_settings
 from app.adapters.process_env import downloader_environment
 from app.completion import load_completed_files
 from app.config import Settings
@@ -220,7 +221,7 @@ def create_app(settings: Settings | None = None, start_worker: bool = True) -> F
         result = []
         disabled = disabled_engines(session)
         for item in ENGINE_DESCRIPTIONS:
-            binary = {"yt-dlp": "yt-dlp", "aria2c": "aria2c", "gallery-dl": "gallery-dl", "generic": "curl", "you-get": "you-get", "svtplay-dl": "svtplay-dl", "get-sauce": "get-sauce", "streamlink": "streamlink"}[item["name"]]
+            binary = {"yt-dlp": "yt-dlp", "aria2c": "aria2c", "gallery-dl": "gallery-dl", "generic": "curl", "you-get": "you-get", "svtplay-dl": "svtplay-dl", "get-sauce": "get-sauce", "streamlink": "streamlink", "n-m3u8dl-re": "N_m3u8DL-RE"}[item["name"]]
             executable = shutil.which(binary)
             version = None
             if executable:
@@ -959,6 +960,9 @@ def validate_engine_settings(engine: str, values: dict, partial: bool = False) -
                     raise ValueError("playlist_items must be comma-separated indices or index ranges")
                 result[key] = value
         return result
+    if engine == "n-m3u8dl-re":
+        validated = manifest_settings(values)
+        return {key: validated[key] for key in values}
     if engine == "streamlink":
         from app.adapters.streamlink import QUALITY
         if "quality" in values and (not isinstance(values["quality"], str) or not QUALITY.fullmatch(values["quality"])):
@@ -1102,6 +1106,9 @@ def _resolve_job_engine(url: str, requested: str, session: Session, preset: Pres
     scheme = parsed.scheme.lower()
     if scheme == "magnet" or scheme in {"ftp", "ftps"}:
         return "aria2c"
+    # While the candidate remains disabled, preserve existing routing.
+    if is_manifest_url(url) and engine_permitted(session, "n-m3u8dl-re"):
+        return "n-m3u8dl-re"
     host = (parsed.hostname or "").lower().rstrip(".")
     path = parsed.path or "/"
     matches = []
@@ -1146,6 +1153,8 @@ def build_job(payload: JobCreate, session: Session, config: Settings) -> Job:
 
     try:
         url = validate_target_url(payload.url, engine, config.allow_private_targets)
+        if engine == "n-m3u8dl-re" and not is_manifest_url(url):
+            raise ValueError("This engine requires a direct .m3u8 or .mpd URL")
         preset_settings = validate_engine_settings(engine, preset.settings, partial=True) if preset else {}
         raw_overrides = dict(payload.overrides)
         # Selection belongs only to this job, never an engine default or preset.

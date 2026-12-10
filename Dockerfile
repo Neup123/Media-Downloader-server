@@ -1,3 +1,24 @@
+# Compile the exact MIT-licensed upstream source with our narrow HTTP-only patch.
+# The upstream release's HTTP client accepts every TLS certificate and reads
+# file: URLs. Do not install that precompiled binary in this shared runtime.
+FROM mcr.microsoft.com/dotnet/sdk:10.0.300 AS manifest-build
+ARG TARGETARCH
+ARG N_M3U8DL_RE_VERSION=v0.6.0-beta
+ARG N_M3U8DL_RE_SOURCE=df70f0b3da0c630bd413bf617e758051f6b64757
+RUN apt-get update && apt-get install --yes --no-install-recommends git python3 ca-certificates \
+    && rm -rf /var/lib/apt/lists/*
+WORKDIR /upstream
+RUN git init && git remote add origin https://github.com/nilaoda/N_m3u8DL-RE.git \
+    && git fetch --depth=1 origin "$N_M3U8DL_RE_SOURCE" \
+    && git checkout --detach FETCH_HEAD \
+    && test "$(git rev-parse HEAD)" = "$N_M3U8DL_RE_SOURCE"
+COPY scripts/patch_manifest_transport.py /tmp/patch_manifest_transport.py
+RUN python3 /tmp/patch_manifest_transport.py /upstream \
+    && case "$TARGETARCH" in amd64) arch=x64 ;; arm64) arch=arm64 ;; *) exit 1 ;; esac \
+    && dotnet publish src/N_m3u8DL-RE -r "linux-$arch" -c Release --self-contained true \
+       -p:PublishAot=false -p:PublishTrimmed=false -p:InvariantGlobalization=true -o /artifact \
+    && cp LICENSE /artifact/UPSTREAM-LICENSE
+
 # Pinned Go toolchain and source release for the get-sauce CLI.
 FROM golang:1.27-alpine AS get-sauce-build
 ENV GOTOOLCHAIN=local CGO_ENABLED=0
@@ -27,6 +48,10 @@ RUN apt-get update \
     && useradd --system --uid 10001 --gid downloader --home-dir /data --shell /usr/sbin/nologin downloader \
     && mkdir -p /app /data \
     && chown -R downloader:downloader /app /data
+
+COPY --from=manifest-build /artifact /opt/manifest-cli
+RUN ln -s /opt/manifest-cli/N_m3u8DL-RE /usr/local/bin/N_m3u8DL-RE \
+    && N_m3u8DL-RE --version
 
 WORKDIR /app
 COPY requirements.txt ./requirements.txt
