@@ -82,7 +82,10 @@ def test_owner_scoped_provider_recording_uses_same_graceful_stop(client, auth_he
         assert result.json()["stop_requested"] and not result.json()["can_stop"]
     cancelled = client.post(f"/api/v1/jobs/{job_id}/cancel", headers=auth_headers)
     assert cancelled.status_code == 200
-    assert not cancelled.json()["stop_requested"] and not cancelled.json()["can_stop"]
+    # Cancel supersedes Stop through its own durable request. Both flags remain
+    # visible until the worker performs the terminal transition and clears them.
+    assert cancelled.json()["cancel_requested"] and cancelled.json()["stop_requested"]
+    assert not cancelled.json()["can_stop"]
 
 
 @pytest.mark.parametrize("verified", [False, True])
