@@ -4,10 +4,12 @@ from __future__ import annotations
 
 import asyncio
 import json
+import re
 import sys
 import time
 from pathlib import Path
 from typing import Any
+from urllib.parse import parse_qsl, urlsplit
 
 from app.adapters.process_env import downloader_environment
 
@@ -71,7 +73,27 @@ def _media_fields(data: dict[str, Any]) -> dict[str, Any]:
     }
 
 
-def summarize_metadata(data: dict[str, Any], max_entries: int, offset: int = 0) -> dict[str, Any]:
+def _bilibili_part_number(source_url: str | None, entry: dict, index: int) -> bool:
+    """Only label a flat URL as a part when it proves the same video and index."""
+    if not source_url or entry.get("ie_key") != "BiliBili":
+        return False
+    try:
+        source, target = urlsplit(source_url), urlsplit(entry.get("url") or "")
+        source_host = (source.hostname or "").lower().rstrip(".")
+        target_host = (target.hostname or "").lower().rstrip(".")
+        is_bili = lambda host: host == "bilibili.com" or host.endswith(".bilibili.com")
+        return (source.scheme in {"http", "https"} and target.scheme in {"http", "https"}
+                and not source.username and not source.password and not target.username and not target.password
+                and is_bili(source_host) and is_bili(target_host)
+                and re.fullmatch(r"/video/BV[A-Za-z0-9]+/?", source.path) is not None
+                and source.path.rstrip("/") == target.path.rstrip("/")
+                and not target.fragment and parse_qsl(target.query, keep_blank_values=True) == [("p", str(index))])
+    except (TypeError, ValueError):
+        return False
+
+
+def summarize_metadata(data: dict[str, Any], max_entries: int, offset: int = 0,
+                       source_url: str | None = None) -> dict[str, Any]:
     if not isinstance(data, dict):
         raise PreviewError("yt-dlp did not return a media metadata object")
     raw_entries = data.get("entries")
@@ -84,7 +106,9 @@ def summarize_metadata(data: dict[str, Any], max_entries: int, offset: int = 0) 
             entries.append({
                 "index": index,
                 "id": str(entry.get("id") or "")[:256],
-                "title": str(entry.get("title") or entry.get("id") or "Untitled")[:500],
+                "title": str(entry.get("title") or entry.get("id") or
+                             (f"Part {index}" if data.get("extractor_key") == "BiliBili"
+                              and _bilibili_part_number(source_url, entry, index) else "Untitled"))[:500],
                 **_media_fields(entry),
             })
     formats = []
@@ -108,7 +132,7 @@ def summarize_metadata(data: dict[str, Any], max_entries: int, offset: int = 0) 
     has_more = is_playlist and (
         len(raw_entries) > max_entries or (count is not None and count > offset + len(raw_entries))
     )
-    return {
+    result = {
         "title": str(data.get("title") or "Untitled")[:500],
         "id": str(data.get("id") or "")[:256],
         "extractor": str(data.get("extractor_key") or "")[:128],
@@ -124,6 +148,11 @@ def summarize_metadata(data: dict[str, Any], max_entries: int, offset: int = 0) 
         "has_more": bool(has_more),
         "next_offset": offset + len(raw_entries[:max_entries]) if has_more else None,
     }
+    if (source_url and data.get("extractor_key") == "BiliBili" and is_playlist
+            and raw_entries and all(isinstance(item, dict) and _bilibili_part_number(source_url, item, index)
+                                    for index, item in enumerate(raw_entries, start=offset + 1))):
+        result["bbdown_engine"] = "bbdown"
+    return result
 
 
 async def read_bounded_preview(process: asyncio.subprocess.Process, timeout_seconds: float) -> bytes:
@@ -215,6 +244,6 @@ async def inspect_ytdlp(
             metadata = json.loads(raw)
         except (json.JSONDecodeError, UnicodeDecodeError) as exc:
             raise PreviewError("yt-dlp returned invalid metadata JSON") from exc
-        return summarize_metadata(metadata, max_entries, offset)
+        return summarize_metadata(metadata, max_entries, offset, source_url=url)
     finally:
         await terminate_preview_process(process)

@@ -17,6 +17,7 @@ DIGEST = "a" * 64
 def test_only_explicit_public_safe_p2_sources_are_accepted():
     assert validate_site_smoke_source("svtplay-dl", "https://example.org/show/episode") == "https://example.org/show/episode"
     assert validate_site_smoke_source("get-sauce", "https://example.org/album") == "https://example.org/album"
+    assert validate_site_smoke_source("bbdown", "https://www.bilibili.com/video/BV1Fb4111732/") == "https://www.bilibili.com/video/BV1Fb4111732/"
     for engine, url in [
         ("yt-dlp", "https://example.org/media"),
         ("get-sauce", "http://127.0.0.1/local"),
@@ -24,6 +25,9 @@ def test_only_explicit_public_safe_p2_sources_are_accepted():
         ("svtplay-dl", "https://user:pass@example.org/media"),
         ("svtplay-dl", "ftp://example.org/media"),
         ("get-sauce", "https://example.org/path#private"),
+        ("bbdown", "https://example.org/video/fixture"),
+        ("bbdown", "https://bilibili.com.evil.example/video/fixture"),
+        ("bbdown", "https://www.bilibili.com/video/fixture?token=secret"),
     ]:
         with pytest.raises(ValueError):
             validate_site_smoke_source(engine, url)
@@ -68,6 +72,9 @@ def test_manual_p2_ci_does_not_enable_p2_auto_update_gate():
         step.get("run", "") for step in workflow["jobs"]["p2-site-smoke"]["steps"]
     )
     assert "tests/e2e_p2_site_webdav.py" in code
+    e2e = next(step for step in workflow["jobs"]["p2-site-smoke"]["steps"]
+               if "tests/e2e_p2_site_webdav.py" in step.get("run", ""))
+    assert e2e["env"]["PYTHONPATH"] == "."
     assert "docker compose" in code
     assert "gh pr merge" not in code
     from scripts.engine_smoke_coverage import PYPI_ENGINE_SMOKE_VERIFIED

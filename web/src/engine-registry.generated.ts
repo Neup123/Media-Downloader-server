@@ -131,6 +131,18 @@ export const ENGINE_REGISTRY = {
       "quality": "best",
       "container": "original"
     }
+  },
+  "bbdown": {
+    "label": "BBDown",
+    "role": "Dedicated Bilibili video and multi-part downloads",
+    "priority": "P2",
+    "available": true,
+    "title": "Bilibili",
+    "purpose": "Download public Bilibili videos; account cookies unlock member quality",
+    "defaults": {
+      "quality": "best",
+      "pages": ""
+    }
   }
 } as const;
 

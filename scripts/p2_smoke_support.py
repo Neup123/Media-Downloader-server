@@ -13,13 +13,13 @@ from urllib.parse import unquote, urlsplit
 
 from app.security import UnsafeUrlError, validate_target_url
 
-P2_ENGINES = frozenset({"svtplay-dl", "get-sauce"})
+P2_ENGINES = frozenset({"svtplay-dl", "get-sauce", "bbdown"})
 JOB_ID = re.compile(r"[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}")
 
 
 def validate_site_smoke_source(engine: str, url: str) -> str:
     if engine not in P2_ENGINES:
-        raise ValueError("P2 smoke supports only svtplay-dl and get-sauce")
+        raise ValueError("Unsupported P2 smoke engine")
     if not isinstance(url, str) or not url or len(url) > 2048:
         raise ValueError("A public source URL of at most 2048 characters is required")
     parsed = urlsplit(url)
@@ -29,6 +29,10 @@ def validate_site_smoke_source(engine: str, url: str) -> str:
         raise ValueError("Use a public test URL without query, fragment or credentials")
     if parsed.scheme not in {"http", "https"}:
         raise ValueError("Public P2 smoke requires an HTTP(S) source")
+    if engine == "bbdown":
+        from app.adapters.bbdown import is_bilibili_url
+        if not is_bilibili_url(url):
+            raise ValueError("BBDown smoke requires a Bilibili URL")
     try:
         return validate_target_url(url, engine, allow_private=False)
     except UnsafeUrlError as exc:

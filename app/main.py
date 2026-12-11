@@ -160,6 +160,8 @@ def create_app(settings: Settings | None = None, start_worker: bool = True) -> F
                 await asyncio.to_thread(preflight_source_dns, url)
             inspect = inspect_gallery_dl if payload.engine == "gallery-dl" else inspect_ytdlp
             result = await inspect(url, max_entries=payload.max_entries, offset=payload.offset)
+            if payload.engine != "yt-dlp" or not engine_permitted(session, "bbdown"):
+                result.pop("bbdown_engine", None)
             if (payload.engine == "yt-dlp" and payload.offset == 0
                     and engine_permitted(session, "streamlink") and recording_offer(url, result)):
                 result["recording_engine"] = "streamlink"
@@ -222,22 +224,33 @@ def create_app(settings: Settings | None = None, start_worker: bool = True) -> F
         result = []
         disabled = disabled_engines(session)
         for item in ENGINE_DESCRIPTIONS:
-            binary = {"yt-dlp": "yt-dlp", "aria2c": "aria2c", "gallery-dl": "gallery-dl", "generic": "curl", "you-get": "you-get", "svtplay-dl": "svtplay-dl", "get-sauce": "get-sauce", "streamlink": "streamlink", "n-m3u8dl-re": "N_m3u8DL-RE"}[item["name"]]
+            binary = {"yt-dlp": "yt-dlp", "aria2c": "aria2c", "gallery-dl": "gallery-dl", "generic": "curl", "you-get": "you-get", "svtplay-dl": "svtplay-dl", "get-sauce": "get-sauce", "streamlink": "streamlink", "n-m3u8dl-re": "N_m3u8DL-RE", "bbdown": "BBDown"}[item["name"]]
             executable = shutil.which(binary)
             version = None
             if executable:
                 try:
-                    version_flag = "-v" if item["name"] == "get-sauce" else "--version"
+                    version_argv = [executable, "-v"] if item["name"] == "get-sauce" else \
+                        [executable, "--help"] if item["name"] == "bbdown" else \
+                        [executable, "--version"]
                     completed = subprocess.run(
-                        [executable, version_flag], capture_output=True, text=True,
+                        version_argv, capture_output=True, text=True,
                         timeout=4, check=False, env=downloader_environment(),
                     )
                     # get-sauce's -v can exit successfully while printing
                     # a blank line. Ignore empty lines and do not treat help,
                     # errors or whitespace as a meaningful engine version.
                     lines = (completed.stdout or "").splitlines() + (completed.stderr or "").splitlines()
-                    version = next((line.strip()[:160] for line in lines if line.strip()), "unknown") \
+                    version = "unknown" if item["name"] == "bbdown" else \
+                        next((line.strip()[:160] for line in lines if line.strip()), "unknown") \
                         if completed.returncode == 0 else "unknown"
+                    if item["name"] == "bbdown" and completed.returncode == 0 \
+                            and Path(executable) == Path("/usr/local/bin/BBDown"):
+                        try:
+                            built_version = (ROOT / "bbdown.version").read_text().strip()
+                            if re.fullmatch(r"[0-9]+\.[0-9]+\.[0-9]+", built_version):
+                                version = built_version + " (source build)"
+                        except OSError:
+                            pass
                     if item["name"] == "get-sauce" and version == "unknown" \
                             and Path(executable) == Path("/usr/local/bin/get-sauce"):
                         # The production build records the pinned Go module
@@ -990,6 +1003,17 @@ def validate_engine_settings(engine: str, values: dict, partial: bool = False) -
         if "quality" in values and (not isinstance(values["quality"], str) or not QUALITY.fullmatch(values["quality"])):
             raise ValueError("Invalid Streamlink quality")
         return dict(values)
+    if engine == "bbdown":
+        from app.adapters.bbdown import effective_settings
+        options = {key: value for key, value in values.items() if key != "cookies_file"}
+        validated = effective_settings(options)
+        if "cookies_file" in values:
+            name = values["cookies_file"]
+            if (not isinstance(name, str) or len(name) > 512
+                    or (name and (Path(name).name != name or name in {".", ".."} or "\\" in name))):
+                raise ValueError("cookies_file must be a filename inside the service cookies directory")
+            validated["cookies_file"] = name
+        return {key: validated[key] for key in values}
     if engine == "get-sauce":
         from app.adapters.get_sauce import effective_settings
         validated = effective_settings(ENGINE_DEFAULTS["get-sauce"], values)
@@ -1131,6 +1155,9 @@ def _resolve_job_engine(url: str, requested: str, session: Session, preset: Pres
     # While the candidate remains disabled, preserve existing routing.
     if is_manifest_url(url) and engine_permitted(session, "n-m3u8dl-re"):
         return "n-m3u8dl-re"
+    from app.adapters.bbdown import is_bilibili_url
+    if is_bilibili_url(url) and engine_permitted(session, "bbdown"):
+        return "bbdown"
     host = (parsed.hostname or "").lower().rstrip(".")
     path = parsed.path or "/"
     matches = []
@@ -1177,6 +1204,10 @@ def build_job(payload: JobCreate, session: Session, config: Settings) -> Job:
         url = validate_target_url(payload.url, engine, config.allow_private_targets)
         if engine == "n-m3u8dl-re" and not is_manifest_url(url):
             raise ValueError("This engine requires a direct .m3u8 or .mpd URL")
+        if engine == "bbdown":
+            from app.adapters.bbdown import is_bilibili_url
+            if not is_bilibili_url(url):
+                raise ValueError("BBDown accepts only Bilibili video links")
         preset_settings = validate_engine_settings(engine, preset.settings, partial=True) if preset else {}
         raw_overrides = dict(payload.overrides)
         # Selection belongs only to this job, never an engine default or preset.

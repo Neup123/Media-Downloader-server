@@ -9,6 +9,7 @@ from __future__ import annotations
 from typing import Any
 from app.adapters.get_sauce import DEFAULTS as GET_SAUCE_DEFAULTS
 from app.adapters.raw_manifest import DEFAULTS as RAW_MANIFEST_DEFAULTS, QUALITIES, CONTAINERS
+from app.adapters.bbdown import DEFAULTS as BBDOWN_DEFAULTS, QUALITIES as BBDOWN_QUALITIES
 
 def field(key: str, label: str, category: str, kind: str = "text", description: str = "", **extra: Any) -> dict[str, Any]:
     return {
@@ -196,6 +197,20 @@ ENGINE_REGISTRY: dict[str, dict[str, Any]] = {
         "fields": [
             field("quality", "Stream quality", "Quality", "enum", choices=list(QUALITIES)),
             field("container", "Output container", "Files", "enum", choices=list(CONTAINERS)),
+        ],
+    },
+    "bbdown": {
+        "additional_settings": ("cookies_file",),
+        "label": "BBDown",
+        "role": "Dedicated Bilibili video and multi-part downloads",
+        "priority": "P2",
+        "available": True,
+        "title": "Bilibili",
+        "purpose": "Download public Bilibili videos; account cookies unlock member quality",
+        "defaults": BBDOWN_DEFAULTS,
+        "fields": [
+            field("quality", "Video quality", "Quality", "enum", choices=list(BBDOWN_QUALITIES)),
+            field("pages", "Multi-part pages", "Selection", "text", "Indices, ranges, ALL, LAST or LATEST"),
         ],
     },
 }

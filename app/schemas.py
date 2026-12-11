@@ -108,6 +108,7 @@ class MediaPreviewOut(PreviewMetadataOut):
     has_more: bool
     next_offset: int | None = Field(ge=0)
     recording_engine: Literal["streamlink"] | None = None
+    bbdown_engine: Literal["bbdown"] | None = None
     # Some extractors provide size estimates at the preview root, not per entry.
     size_bytes: int | None = Field(default=None, ge=0)
     size_estimate_bytes: int | None = Field(default=None, ge=0)

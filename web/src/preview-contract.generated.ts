@@ -58,6 +58,7 @@ export interface MediaPreviewOut {
   has_more: boolean;
   next_offset: number | null;
   recording_engine?: 'streamlink' | null;
+  bbdown_engine?: 'bbdown' | null;
   size_bytes?: number | null;
   size_estimate_bytes?: number | null;
 }
