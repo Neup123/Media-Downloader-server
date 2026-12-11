@@ -30,9 +30,11 @@ access; asking for a label does not manufacture an unavailable member tier.
 Unit acceptance runs an actual synthetic subprocess and verifies routing,
 option validation, encrypted cookie materialization, argv secrecy, private
 config cleanup and media-only output.  Container CI must additionally prove
-the source build and `BBDown --version`.  A lawful public Bilibili download,
-member-quality acceptance and multi-part picker remain live-provider gates;
-synthetic subprocess tests are not evidence for those provider behaviours.
+the source build, a successful `BBDown --help` smoke test and the image's
+version provenance file.  (`BBDown --version` cannot be used as a standalone
+probe in upstream 1.6.3.)  A lawful public Bilibili download, member-quality
+acceptance and multi-part picker remain live-provider gates; synthetic
+subprocess tests are not evidence for those provider behaviours.
 
 Primary upstream references:
 
