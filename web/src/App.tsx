@@ -60,6 +60,12 @@ type GetSauceSettings = { stream_index: number; amount: number; workers: number;
 type OptionField = { key: string; label: string; category: string; type: string; description?: string; minimum?: number; maximum?: number; choices?: string[] | null };
 type EngineStatus = { name: Engine; installed: boolean; version?: string | null; url_schemes: string[] };
 
+function emptyOptionCatalog(): Record<Engine, OptionField[]> {
+  const catalog: Partial<Record<Engine, OptionField[]>> = {};
+  for (const name of ENGINE_ORDER) catalog[name] = [];
+  return catalog as Record<Engine, OptionField[]>;
+}
+
 function CommonOptionFields({ fields, values, onChange }: {
   fields: OptionField[]; values: Record<string, string>; onChange: (key: string, value: string) => void;
 }) {
@@ -251,7 +257,7 @@ export default function App() {
   const [svtOverride, setSvtOverride] = useState<SvtSettings>(svtDefaults);
   const [getSauce, setGetSauce] = useState<GetSauceSettings>(getSauceDefaults);
   const [getSauceOverride, setGetSauceOverride] = useState<GetSauceSettings>(getSauceDefaults);
-  const [optionCatalog, setOptionCatalog] = useState<Record<Engine, OptionField[]>>({ 'yt-dlp': [], aria2c: [], 'gallery-dl': [], generic: [], 'you-get': [], 'svtplay-dl': [], 'get-sauce': [], streamlink: [], 'n-m3u8dl-re': [] });
+  const [optionCatalog, setOptionCatalog] = useState<Record<Engine, OptionField[]>>(emptyOptionCatalog);
   const [engineStatus, setEngineStatus] = useState<EngineStatus[]>([]);
   const [editingEngine, setEditingEngine] = useState<Engine>('yt-dlp');
   const [engineLoaded, setEngineLoaded] = useState<Partial<Record<Engine, boolean>>>({});
