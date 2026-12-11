@@ -46,3 +46,20 @@ provider recognition or live credential acceptance.
 Provider-specific recognition and linked settings hints are separate from
 this administrative disable check. The tests use mock inspection boundaries
 and do not establish credential validity or support for a real provider.
+
+## Narrow you-get fallback candidate
+
+Only an explicit unsupported-extractor failure for a single exact-host
+YouTube video can retry through yt-dlp. Authentication, access, network,
+rate-limit and unknown failures, playlists, custom format/proxy settings,
+disabled or saturated yt-dlp, missing binaries and nondefault target settings
+never trigger the fallback. The worker transfers the existing dispatcher
+reservation synchronously, keeps the original timeout/cancellation scope and
+discards the primary workspace before the secondary attempt.
+
+This creates no job state. The requested engine remains immutable. The
+nullable `output_engine` provenance field is written before the durable
+completion manifest; failure or recovery without that verified manifest
+clears it, while verified re-delivery retains it. Tests use deterministic
+subprocess fixtures and do not prove a live YouTube provider incident,
+authentication or production exposure.

@@ -147,3 +147,13 @@ an `owner_id` and normal owner delivery settings. The job still requires
 explicit `engine: streamlink`; automatic engine routing remains disabled.
 Owner-scoped and standalone recordings use the same Stop request and verified
 delivery lifecycle. Arbitrary Streamlink URLs remain standalone-only.
+
+### Narrow you-get fallback
+
+When you-get returns its reviewed unsupported-extractor diagnostic for one
+YouTube video, the worker may retry once with yt-dlp if that engine is enabled,
+available and has capacity. The job still shows the requested engine; a
+successful alternate producer appears separately as `output_engine`. The
+worker never retries authentication, rate-limit, network or unknown failures
+through a different engine. If both attempts fail, the public error identifies
+the two-stage failure without exposing provider diagnostics.

@@ -15,6 +15,7 @@ class EngineFailureKind(StrEnum):
     CERTIFICATE = "certificate"
     DISK_FULL = "disk_full"
     METADATA_ONLY = "metadata_only"
+    TIMEOUT = "timeout"
     UNKNOWN = "unknown"
 
 
@@ -27,9 +28,22 @@ class EngineFailure(RuntimeError):
         super().__init__(diagnostic)
 
 
+class YouGetFallbackFailure(EngineFailure):
+    """Fixed identity of a failed secondary attempt; never reflect its text."""
+
+    def __init__(self, kind: EngineFailureKind):
+        super().__init__(kind, f"you-get fallback to yt-dlp failed ({kind.value})")
+
+
 def classify_cli_error(line: str) -> EngineFailureKind | None:
     # Only inspect bounded diagnostic lines; retain category, never message.
-    text = line[:4000].lower()
+    text = line[:4000]
+    # Pinned you-get 0.4.1743 emits this exact fatal extractor diagnostic
+    # without an ERROR marker. Do not classify its generic catch-all output.
+    uncolored = re.sub(r"\x1b\[[0-9;]*m", "", text)
+    if re.fullmatch(r"\s*you-get:\s+No signatureCipher or url for itag=[0-9]+\s*", uncolored):
+        return EngineFailureKind.UNSUPPORTED
+    text = text.lower()
     if not re.search(r"\berror\b|\bexception\b|\bfatal\b", text):
         return None
     if re.search(r"\b429\b|too many requests|rate.limit", text):

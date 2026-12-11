@@ -124,3 +124,13 @@ supported provider page shape and normal delivery contract. The unit test
 checks rejection for arbitrary owner URLs, accepted owner creation, `can_stop`,
 idempotent Stop and the unchanged terminal reset behavior. It does not execute
 a provider request or mutate a real Nextcloud account.
+
+### Narrow you-get fallback
+
+Startup adds the nullable `jobs.output_engine` column to existing databases
+through the additive initializer; keep the existing database volume. Run
+`python -m pytest tests/test_you_get_fallback.py tests/test_openapi_request_shapes.py -q`
+and the normal exact-head integration CI. The focused suite covers primary and
+secondary failures, stale-workspace cleanup, cancellation, target admission,
+verified re-delivery and producer provenance. Synthetic fixtures are not live
+YouTube acceptance.
