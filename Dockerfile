@@ -43,7 +43,7 @@ RUN git init && git remote add origin https://github.com/nilaoda/BBDown.git \
 # 8.0.33 is the first .NET 8 runtime patched for CVE-2026-111497.
 RUN case "$TARGETARCH" in amd64) arch=x64 ;; arm64) arch=arm64 ;; *) exit 1 ;; esac \
     && dotnet publish BBDown/BBDown.csproj -r "linux-$arch" -c Release --self-contained true \
-       -p:RuntimeFrameworkVersion=8.0.33 -p:PublishSingleFile=true \
+       -p:RuntimeFrameworkVersion=8.0.33 -p:PublishAot=false -p:PublishSingleFile=true \
        -p:InvariantGlobalization=true -o /artifact \
     && cp LICENSE /artifact/UPSTREAM-LICENSE
 

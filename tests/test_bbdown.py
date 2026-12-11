@@ -113,6 +113,7 @@ def test_runtime_pin_is_the_release_watch_pin():
     dockerfile = Path("Dockerfile").read_text(encoding="utf-8")
     assert dockerfile.count("FROM mcr.microsoft.com/dotnet/sdk:10.0.405") == 2
     assert "-p:RuntimeFrameworkVersion=8.0.33" in dockerfile
+    assert "-p:PublishAot=false -p:PublishSingleFile=true" in dockerfile
     assert "ARG BBDOWN_VERSION=1.6.3" in dockerfile
     assert "ARG BBDOWN_SOURCE=45622f79cd766e0fc6f5cbd49fcf4960340f35c3" in dockerfile
     row = check_engine("BBDown", "", dockerfile, lambda _: [{
