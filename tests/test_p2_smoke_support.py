@@ -72,6 +72,9 @@ def test_manual_p2_ci_does_not_enable_p2_auto_update_gate():
         step.get("run", "") for step in workflow["jobs"]["p2-site-smoke"]["steps"]
     )
     assert "tests/e2e_p2_site_webdav.py" in code
+    e2e = next(step for step in workflow["jobs"]["p2-site-smoke"]["steps"]
+               if "tests/e2e_p2_site_webdav.py" in step.get("run", ""))
+    assert e2e["env"]["PYTHONPATH"] == "."
     assert "docker compose" in code
     assert "gh pr merge" not in code
     from scripts.engine_smoke_coverage import PYPI_ENGINE_SMOKE_VERIFIED
