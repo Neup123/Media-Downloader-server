@@ -249,7 +249,18 @@ def run_browser_acceptance() -> None:
             page.get_by_role("navigation", name="Administration sections").get_by_role("button", name="Engines").click()
 
             picker = page.get_by_role("navigation", name="Download engines")
-            assert picker.get_by_role("button").count() == 7, "Engine list missing"
+            inventory = api.get("/engines")
+            inventory.raise_for_status()
+            expected_picker_engines = [
+                item["name"] for item in inventory.json()
+                if item["name"] not in {"streamlink", "n-m3u8dl-re"}
+            ]
+            rendered_picker_engines = picker.locator("[data-engine-select]").evaluate_all(
+                "elements => elements.map(element => element.dataset.engineSelect)"
+            )
+            assert rendered_picker_engines == expected_picker_engines, (
+                f"Engine picker mismatch: {rendered_picker_engines!r} != {expected_picker_engines!r}"
+            )
             assert page.locator("section.engine-editor").count() == 1, "More than one engine editor"
             picker.locator('[data-engine-select="yt-dlp"]').click()
             yt_panel = page.locator('section.engine-editor[data-engine="yt-dlp"]')
