@@ -302,7 +302,7 @@ def run_browser_acceptance() -> None:
                 bb_panel.get_by_label("Video quality", exact=True).select_option("720p")
             assert saved.value.status == 200
             assert fetch_settings(api, "bbdown")["quality"] == "720p"
-            assert bb_panel.get_by_label("Multi-part pages", exact=True).is_visible()
+            assert bb_panel.get_by_label("Multi-part pages").is_visible()
 
             page.get_by_role("button", name="Download", exact=True).click()
             form = page.locator("section.submit-panel form")
@@ -310,7 +310,7 @@ def run_browser_acceptance() -> None:
             form.locator("summary").click()
             form.locator("select").first.select_option("bbdown")
             assert form.get_by_label("Video quality", exact=True).is_visible()
-            assert form.get_by_label("Multi-part pages", exact=True).is_visible()
+            assert form.get_by_label("Multi-part pages").is_visible()
             # Native wrapped <label><select> fields can have an accessible name
             # expanded by the option list; target the real form structure.
             form.locator("select").first.select_option("yt-dlp")
