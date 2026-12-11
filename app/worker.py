@@ -19,6 +19,7 @@ from app.adapters.get_sauce import run_get_sauce
 from app.adapters.yt_dlp import run_ytdlp
 from app.adapters.streamlink import run_streamlink
 from app.adapters.raw_manifest import run_manifest
+from app.adapters.bbdown import run_bbdown
 from app.completion import WorkspaceRecoveryState, inspect_workspace_recovery, save_completed_files
 from app.config import Settings
 from app.db import CookieAuthRejection, EngineSetting, Job, append_log, get_queued_jobs, utcnow
@@ -345,7 +346,7 @@ class JobWorker:
             # or return the administrator's filename in the job.
             cookie_dir = self.settings.data_dir / "cookies"
             if (not existing_files and owner_id is not None
-                    and engine in {"yt-dlp", "gallery-dl", "you-get", "streamlink", "n-m3u8dl-re"}
+                    and engine in {"yt-dlp", "gallery-dl", "you-get", "streamlink", "n-m3u8dl-re", "bbdown"}
                     and not overrides.get("cookies_file") and "gallery_items" not in overrides and "gallery_item_ids" not in overrides):
                 provided = provided_cookie_for_url(self.settings.data_dir, url)
                 if provided is not None:
@@ -415,6 +416,13 @@ class JobWorker:
                         quality=overrides.get("quality", global_settings["quality"]),
                         on_progress=on_progress, on_log=on_log, is_cancelled=is_cancelled,
                         is_stopped=is_stopped,
+                    )
+                elif engine == "bbdown":
+                    files = await run_bbdown(
+                        executable="BBDown", url=url, workdir=workdir,
+                        global_settings=global_settings, overrides=overrides,
+                        cookie_dir=cookie_dir, encryption_key=self.settings.encryption_key,
+                        on_progress=on_progress, on_log=on_log, is_cancelled=is_cancelled,
                     )
                 elif engine == "aria2c":
                     files = await self.get_aria2().download(

@@ -6,7 +6,7 @@ A source-planning catalog organized **by what the user must provide** — not by
 
 - **One entry per source.** If a source works for free and an account merely unlocks more, it appears once, in the "account adds more" category, with the additions in parentheses after its name — never as two entries in two categories.
 - **Cookies** live in the cookie vault (user settings → Advanced), once per site, and are reused by every engine. "Cookies required" means the source will not download without them.
-- **"To verify at integration"** marks entries whose engine support or exact requirements are not certain yet. Engines in unmerged development PRs (such as pyLoad, Streamlink, N_m3u8DL-RE, BBDown, musicdl, cobalt and Telegram) are planned rather than deployed capabilities. Nothing in this catalog claims a source works until its engine integration has verified it.
+- **"To verify at integration"** marks entries whose engine support or exact requirements are not certain yet. Engines in unmerged development PRs (such as pyLoad, musicdl, cobalt and Telegram) are planned rather than deployed capabilities. Nothing in this catalog claims a source works until its engine integration has verified it.
 - **Background services:** sources served by pyLoad or cobalt additionally need that service enabled by an administrator (opt-in, "Enable with caution" in Advanced settings).
 - Adult-only sources are not catalogued.
 
