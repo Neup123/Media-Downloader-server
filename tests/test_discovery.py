@@ -32,6 +32,35 @@ def test_bilibili_flat_entries_use_verified_part_numbers_without_exposing_urls()
     ]}, 5, source_url=source)
     assert [entry["title"] for entry in result["entries"]] == ["Part 1", "Part 2", "Untitled", "Untitled"]
     assert "bilibili.com" not in json.dumps(result)
+    assert "bbdown_engine" not in result
+    verified = summarize_metadata({"extractor_key": "BiliBili", "entries": [
+        {"ie_key": "BiliBili", "url": source.rstrip("/") + "?p=1"},
+        {"ie_key": "BiliBili", "url": source.rstrip("/") + "?p=2"},
+    ]}, 5, source_url=source)
+    assert verified["bbdown_engine"] == "bbdown"
+
+
+def test_bbdown_playlist_offer_respects_engine_policy(client, auth_headers, monkeypatch):
+    source = "https://www.bilibili.com/video/BV1UT4y1Q7GV/"
+    metadata = {"extractor_key": "BiliBili", "entries": [
+        {"ie_key": "BiliBili", "url": source.rstrip("/") + "?p=1"},
+        {"ie_key": "BiliBili", "url": source.rstrip("/") + "?p=2"},
+    ]}
+    monkeypatch.setattr("app.main.preflight_source_dns", lambda _: None)
+
+    async def preview(url, *, max_entries, offset):
+        return summarize_metadata(metadata, max_entries, offset, source_url=url)
+
+    monkeypatch.setattr("app.main.inspect_ytdlp", preview)
+    def inspect():
+        response = client.post("/api/v1/preview", headers=auth_headers, json={"url": source})
+        assert response.status_code == 200
+        return response.json()
+
+    assert inspect()["bbdown_engine"] == "bbdown"
+    assert client.put("/api/v1/engines/bbdown/policy", headers=auth_headers,
+                      json={"enabled": False}).status_code == 200
+    assert "bbdown_engine" not in inspect()
 
 
 def test_video_preview_formats_are_selectable():

@@ -1076,6 +1076,7 @@ components:
         id: { type: string }
         extractor: { type: string }
         recording_engine: { type: [string, 'null'], enum: [streamlink, null], description: Present only for an enabled recording engine and a positively identified live provider page. }
+        bbdown_engine: { type: [string, 'null'], enum: [bbdown, null], description: Present only for an enabled BBDown engine and a playlist whose same-video page indices were verified. }
         kind: { type: string, enum: [playlist, video] }
         entry_count: { type: [integer, 'null'], minimum: 0 }
         entries: { type: array, items: { $ref: '#/components/schemas/PreviewEntryOut' } }

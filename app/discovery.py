@@ -132,7 +132,7 @@ def summarize_metadata(data: dict[str, Any], max_entries: int, offset: int = 0,
     has_more = is_playlist and (
         len(raw_entries) > max_entries or (count is not None and count > offset + len(raw_entries))
     )
-    return {
+    result = {
         "title": str(data.get("title") or "Untitled")[:500],
         "id": str(data.get("id") or "")[:256],
         "extractor": str(data.get("extractor_key") or "")[:128],
@@ -148,6 +148,11 @@ def summarize_metadata(data: dict[str, Any], max_entries: int, offset: int = 0,
         "has_more": bool(has_more),
         "next_offset": offset + len(raw_entries[:max_entries]) if has_more else None,
     }
+    if (source_url and data.get("extractor_key") == "BiliBili" and is_playlist
+            and raw_entries and all(isinstance(item, dict) and _bilibili_part_number(source_url, item, index)
+                                    for index, item in enumerate(raw_entries, start=offset + 1))):
+        result["bbdown_engine"] = "bbdown"
+    return result
 
 
 async def read_bounded_preview(process: asyncio.subprocess.Process, timeout_seconds: float) -> bytes:

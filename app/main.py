@@ -160,6 +160,8 @@ def create_app(settings: Settings | None = None, start_worker: bool = True) -> F
                 await asyncio.to_thread(preflight_source_dns, url)
             inspect = inspect_gallery_dl if payload.engine == "gallery-dl" else inspect_ytdlp
             result = await inspect(url, max_entries=payload.max_entries, offset=payload.offset)
+            if payload.engine != "yt-dlp" or not engine_permitted(session, "bbdown"):
+                result.pop("bbdown_engine", None)
             if (payload.engine == "yt-dlp" and payload.offset == 0
                     and engine_permitted(session, "streamlink") and recording_offer(url, result)):
                 result["recording_engine"] = "streamlink"
