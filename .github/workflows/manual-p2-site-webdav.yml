@@ -10,6 +10,7 @@ on:
         options:
           - svtplay-dl
           - get-sauce
+          - bbdown
       url:
         description: Public authorized media URL, without credentials or query parameters
         required: true

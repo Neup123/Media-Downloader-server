@@ -17,6 +17,7 @@ DIGEST = "a" * 64
 def test_only_explicit_public_safe_p2_sources_are_accepted():
     assert validate_site_smoke_source("svtplay-dl", "https://example.org/show/episode") == "https://example.org/show/episode"
     assert validate_site_smoke_source("get-sauce", "https://example.org/album") == "https://example.org/album"
+    assert validate_site_smoke_source("bbdown", "https://www.bilibili.com/video/BV1Fb4111732/") == "https://www.bilibili.com/video/BV1Fb4111732/"
     for engine, url in [
         ("yt-dlp", "https://example.org/media"),
         ("get-sauce", "http://127.0.0.1/local"),
@@ -24,6 +25,9 @@ def test_only_explicit_public_safe_p2_sources_are_accepted():
         ("svtplay-dl", "https://user:pass@example.org/media"),
         ("svtplay-dl", "ftp://example.org/media"),
         ("get-sauce", "https://example.org/path#private"),
+        ("bbdown", "https://example.org/video/fixture"),
+        ("bbdown", "https://bilibili.com.evil.example/video/fixture"),
+        ("bbdown", "https://www.bilibili.com/video/fixture?token=secret"),
     ]:
         with pytest.raises(ValueError):
             validate_site_smoke_source(engine, url)
