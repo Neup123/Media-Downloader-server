@@ -228,7 +228,7 @@ def create_app(settings: Settings | None = None, start_worker: bool = True) -> F
             if executable:
                 try:
                     version_argv = [executable, "-v"] if item["name"] == "get-sauce" else \
-                        [executable, "placeholder", "--version"] if item["name"] == "bbdown" else \
+                        [executable, "--help"] if item["name"] == "bbdown" else \
                         [executable, "--version"]
                     completed = subprocess.run(
                         version_argv, capture_output=True, text=True,
@@ -238,8 +238,17 @@ def create_app(settings: Settings | None = None, start_worker: bool = True) -> F
                     # a blank line. Ignore empty lines and do not treat help,
                     # errors or whitespace as a meaningful engine version.
                     lines = (completed.stdout or "").splitlines() + (completed.stderr or "").splitlines()
-                    version = next((line.strip()[:160] for line in lines if line.strip()), "unknown") \
+                    version = "unknown" if item["name"] == "bbdown" else \
+                        next((line.strip()[:160] for line in lines if line.strip()), "unknown") \
                         if completed.returncode == 0 else "unknown"
+                    if item["name"] == "bbdown" and completed.returncode == 0 \
+                            and Path(executable) == Path("/usr/local/bin/BBDown"):
+                        try:
+                            built_version = (ROOT / "bbdown.version").read_text().strip()
+                            if re.fullmatch(r"[0-9]+\.[0-9]+\.[0-9]+", built_version):
+                                version = built_version + " (source build)"
+                        except OSError:
+                            pass
                     if item["name"] == "get-sauce" and version == "unknown" \
                             and Path(executable) == Path("/usr/local/bin/get-sauce"):
                         # The production build records the pinned Go module

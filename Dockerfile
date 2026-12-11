@@ -45,7 +45,8 @@ RUN case "$TARGETARCH" in amd64) arch=x64 ;; arm64) arch=arm64 ;; *) exit 1 ;; e
     && dotnet publish BBDown/BBDown.csproj -r "linux-$arch" -c Release --self-contained true \
        -p:RuntimeFrameworkVersion=8.0.33 -p:PublishAot=false -p:PublishSingleFile=true \
        -p:InvariantGlobalization=true -o /artifact \
-    && cp LICENSE /artifact/UPSTREAM-LICENSE
+    && cp LICENSE /artifact/UPSTREAM-LICENSE \
+    && printf '%s\n' "$BBDOWN_VERSION" > /artifact/UPSTREAM-VERSION
 
 # Build the React web UI as static assets.
 FROM node:22-alpine AS web-build
@@ -76,7 +77,7 @@ RUN ln -s /opt/manifest-cli/N_m3u8DL-RE /usr/local/bin/N_m3u8DL-RE \
     && N_m3u8DL-RE --version
 COPY --from=bbdown-build /artifact /opt/bbdown
 RUN ln -s /opt/bbdown/BBDown /usr/local/bin/BBDown \
-    && BBDown placeholder --version
+    && BBDown --help >/dev/null
 
 WORKDIR /app
 COPY requirements.txt ./requirements.txt
@@ -86,6 +87,7 @@ COPY app/ ./app/
 COPY VERSION ./VERSION
 COPY openapi.yaml ./openapi.yaml
 COPY --from=web-build /web/dist ./web/dist
+COPY --from=bbdown-build /artifact/UPSTREAM-VERSION /app/bbdown.version
 COPY --from=get-sauce-build /go/bin/get-sauce /usr/local/bin/get-sauce
 # Built from the installed binary's module metadata, not a guessed CLI version.
 COPY --from=get-sauce-build /go/get-sauce.version /app/get-sauce.version
