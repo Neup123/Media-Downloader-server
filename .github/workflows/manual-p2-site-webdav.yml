@@ -1,11 +1,6 @@
 name: Manual legal P2 site smoke into disposable Nextcloud
 
 on:
-  # One bounded public-provider acceptance on the BBDown candidate. Restrict
-  # this PR trigger to changes to this workflow; normal PRs never hit a P2 site.
-  pull_request:
-    paths:
-      - .github/workflows/manual-p2-site-webdav.yml
   workflow_dispatch:
     inputs:
       engine:
@@ -30,12 +25,11 @@ concurrency:
 
 jobs:
   p2-site-smoke:
-    if: github.event_name == 'workflow_dispatch' || github.event.pull_request.number == 277
     runs-on: ubuntu-latest
     timeout-minutes: 90
     env:
-      P2_SMOKE_ENGINE: ${{ github.event_name == 'pull_request' && 'bbdown' || inputs.engine }}
-      P2_SMOKE_URL: ${{ github.event_name == 'pull_request' && 'https://www.bilibili.com/video/BV1Fb4111732/' || inputs.url }}
+      P2_SMOKE_ENGINE: ${{ inputs.engine }}
+      P2_SMOKE_URL: ${{ inputs.url }}
     steps:
       - uses: actions/checkout@v4
 
