@@ -293,10 +293,24 @@ def run_browser_acceptance() -> None:
             gallery_panel.get_by_text("Advanced — site-specific gallery options").click()
             assert gallery_panel.get_by_label("Advanced extractor options (JSON object)").is_visible()
 
+            picker.locator('[data-engine-select="bbdown"]').click()
+            bb_panel = page.locator('section.engine-editor[data-engine="bbdown"]')
+            with page.expect_response(
+                lambda r: r.url.endswith("/engines/bbdown/settings")
+                and r.request.method == "PUT", timeout=30000
+            ) as saved:
+                bb_panel.get_by_label("Video quality", exact=True).select_option("720p")
+            assert saved.value.status == 200
+            assert fetch_settings(api, "bbdown")["quality"] == "720p"
+            assert bb_panel.get_by_label("Multi-part pages", exact=True).is_visible()
+
             page.get_by_role("button", name="Download", exact=True).click()
             form = page.locator("section.submit-panel form")
             assert form.count() == 1, "Download screen did not render a unique submission form"
             form.locator("summary").click()
+            form.locator("select").first.select_option("bbdown")
+            assert form.get_by_label("Video quality", exact=True).is_visible()
+            assert form.get_by_label("Multi-part pages", exact=True).is_visible()
             # Native wrapped <label><select> fields can have an accessible name
             # expanded by the option list; target the real form structure.
             form.locator("select").first.select_option("yt-dlp")
