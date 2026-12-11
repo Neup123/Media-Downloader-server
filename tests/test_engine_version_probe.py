@@ -26,6 +26,7 @@ def test_get_sauce_version_flag_and_errors_do_not_look_like_versions(client, aut
     assert found["aria2c"]["version"] == "unknown"
     assert ["/tools/get-sauce", "-v"] in observed
     assert ["/tools/yt-dlp", "--version"] in observed
+    assert ["/tools/BBDown", "placeholder", "--version"] in observed
 
 
 def test_get_sauce_blank_cli_output_uses_go_module_version_from_built_image(

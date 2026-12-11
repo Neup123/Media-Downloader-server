@@ -76,7 +76,7 @@ RUN ln -s /opt/manifest-cli/N_m3u8DL-RE /usr/local/bin/N_m3u8DL-RE \
     && N_m3u8DL-RE --version
 COPY --from=bbdown-build /artifact /opt/bbdown
 RUN ln -s /opt/bbdown/BBDown /usr/local/bin/BBDown \
-    && BBDown --version
+    && BBDown placeholder --version
 
 WORKDIR /app
 COPY requirements.txt ./requirements.txt

@@ -227,9 +227,11 @@ def create_app(settings: Settings | None = None, start_worker: bool = True) -> F
             version = None
             if executable:
                 try:
-                    version_flag = "-v" if item["name"] == "get-sauce" else "--version"
+                    version_argv = [executable, "-v"] if item["name"] == "get-sauce" else \
+                        [executable, "placeholder", "--version"] if item["name"] == "bbdown" else \
+                        [executable, "--version"]
                     completed = subprocess.run(
-                        [executable, version_flag], capture_output=True, text=True,
+                        version_argv, capture_output=True, text=True,
                         timeout=4, check=False, env=downloader_environment(),
                     )
                     # get-sauce's -v can exit successfully while printing
