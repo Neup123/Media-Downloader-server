@@ -22,6 +22,18 @@ def test_playlist_preview_summarizes_entries_without_exposing_urls():
     assert "secret" not in json.dumps(result)
 
 
+def test_bilibili_flat_entries_use_verified_part_numbers_without_exposing_urls():
+    source = "https://www.bilibili.com/video/BV1UT4y1Q7GV/"
+    result = summarize_metadata({"extractor_key": "BiliBili", "entries": [
+        {"ie_key": "BiliBili", "url": source.rstrip("/") + "?p=1"},
+        {"ie_key": "BiliBili", "url": source.rstrip("/") + "?p=2"},
+        {"ie_key": "BiliBili", "url": "https://bilibili.com.evil.example/video/BV1UT4y1Q7GV?p=3"},
+        {"ie_key": "BiliBili", "url": source.rstrip("/") + "?p=99"},
+    ]}, 5, source_url=source)
+    assert [entry["title"] for entry in result["entries"]] == ["Part 1", "Part 2", "Untitled", "Untitled"]
+    assert "bilibili.com" not in json.dumps(result)
+
+
 def test_video_preview_formats_are_selectable():
     result = summarize_metadata({
         "title": "Single item",
