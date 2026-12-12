@@ -5,7 +5,7 @@ import asyncio
 from typing import Literal
 
 from app.delivery import DeliveryError
-from app.engine_failures import EngineFailure, EngineFailureKind
+from app.engine_failures import EngineFailure, EngineFailureKind, YouGetFallbackFailure
 from app.security import SourceResolutionError, UnsafeUrlError
 
 
@@ -37,6 +37,13 @@ def user_failure_message(
         return "The download took too long. Try again."
     if during_delivery:
         return "The download finished, but the file could not be saved. Check your destination."
+    if isinstance(error, YouGetFallbackFailure):
+        return (
+            "you-get could not handle this YouTube link; yt-dlp fallback also failed. "
+            + user_failure_message(
+                EngineFailure(error.kind, ""), cookie_guidance=cookie_guidance,
+            )
+        )
     if isinstance(error, EngineFailure):
         if error.kind == EngineFailureKind.AUTH_REQUIRED:
             if cookie_guidance == "selected":
@@ -61,6 +68,7 @@ def user_failure_message(
             EngineFailureKind.CERTIFICATE: "The source certificate could not be verified. Contact the administrator.",
             EngineFailureKind.DISK_FULL: "The download server has insufficient disk space. Contact the administrator.",
             EngineFailureKind.METADATA_ONLY: "Torrent metadata was retrieved, but no file transfer started. Try again later.",
+            EngineFailureKind.TIMEOUT: "The fallback engine took too long. Try again.",
         }
         return messages.get(error.kind, "The download failed. Check the technical log or try again.")
     return "The download failed. Check the technical log or try again."
