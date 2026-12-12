@@ -28,6 +28,12 @@ SOURCES = {
     "Telegram": ("pypi", "telethon", "LonamiWebs/Telethon"),
 }
 VERSION_TEXT = re.compile(r"[vV]?[0-9][0-9A-Za-z.+-]{0,79}\Z")
+# Some older GitHub projects published bare prerelease tags such as ``rc3``
+# without setting GitHub's prerelease flag.  These are unambiguously not stable
+# versions, but they must not make the entire stable-release watch fail.  Keep
+# this exception deliberately narrow; every other unrecognised tag still fails
+# closed so a changed upstream version scheme cannot be silently ignored.
+BARE_PRERELEASE_TAG = re.compile(r"(?:alpha|beta|rc)[0-9]+\Z", re.I)
 SHA256 = re.compile(r"[a-fA-F0-9]{64}\Z")
 GITHUB_PAGE_SIZE = 100
 GITHUB_MAX_PAGES = 20
@@ -82,6 +88,8 @@ def select_github_stable_release(source_url: str, reader=fetch_json) -> str | No
             if row["draft"] or row["prerelease"]:
                 continue
             tag = row.get("tag_name")
+            if isinstance(tag, str) and BARE_PRERELEASE_TAG.fullmatch(tag):
+                continue
             if not isinstance(tag, str) or not VERSION_TEXT.fullmatch(tag):
                 raise ValueError("Unrecognized release tag")
             version = Version(tag)
