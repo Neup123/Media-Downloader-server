@@ -68,11 +68,16 @@ def permits_youtube_fallback(
     options = effective_settings(global_settings, overrides)
     if options["format"] or options["no_proxy"]:
         return False
-    parts = urlsplit(url)
+    try:
+        parts = urlsplit(url)
+        host = parts.hostname
+        port = parts.port
+    except ValueError:
+        # Malformed authorities must fail admission rather than aborting the worker.
+        return False
     if parts.scheme not in {"https", "http"} or parts.username or parts.password:
         return False
-    host = parts.hostname
-    if parts.port not in {None, 443 if parts.scheme == "https" else 80}:
+    if port not in {None, 443 if parts.scheme == "https" else 80}:
         return False
     query = parse_qs(parts.query, keep_blank_values=True)
     if "list" in query or "p" in query:
