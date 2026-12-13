@@ -103,3 +103,18 @@ revocation without progress, cancellation, default gate denial,
 manifest creation and verified local delivery. Real provider traffic,
 signed public job admission, owner-specific live WebDAV and native
 settings still require separate acceptance.
+
+
+The guarded candidate workflow also runs the actual scheduler and
+Telegram adapter (with a synthetic client injected at its transport
+boundary) against a disposable Nextcloud 35 instance. It uses the
+existing encrypted per-job WebDAV configuration, verifies remote
+bytes by SHA-256, verifies the completed manifest, and demonstrates
+that removing a personal account cannot expose a private channel via
+the instance account. Both containers share a loopback-only
+namespace. The test substitutes the scheduler admission and source
+DNS checks solely in that namespace because the fixture DAV server
+uses private loopback HTTP; it explicitly verifies that the real
+guarded-runtime gate rejects those configuration exceptions.
+No live Telegram connection, production namespace or externally
+accessible HTTPS delivery endpoint is tested by this acceptance.
