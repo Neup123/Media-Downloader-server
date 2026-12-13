@@ -167,6 +167,17 @@ class BackgroundServices:
             raise RuntimeError("Authenticated cobalt service lease required")
         return service.cobalt_key
 
+    def pyload_candidate_authorization(self, job_id):
+        """Only the isolated worker's live lease may access the candidate key."""
+        from app.engine_gate import pyload_isolated_worker_allowed
+        service = self.services["pyload"]
+        if (not pyload_isolated_worker_allowed(self.settings)
+                or self.closed or self.mode("pyload") == ServiceMode.OFF
+                or job_id not in service.users or service.state != ServiceState.RUNNING
+                or not service.process or service.process.returncode is not None):
+            raise RuntimeError("Authenticated isolated pyLoad service lease required")
+        return self.settings.pyload_api_key
+
     async def ready(self, name):
         base, _, _ = self.endpoint(name)
         headers = {"X-API-Key": self.settings.pyload_api_key} if name == "pyload" else {}

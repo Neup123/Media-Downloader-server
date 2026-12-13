@@ -50,8 +50,13 @@ default route is available, and a fixture address is assigned to lo by the
 short-lived setup process; all capabilities are dropped before the daemon
 starts. This allows the unmodified pinned pyLoad transport to fetch generated
 bytes while keeping its own private-IP restrictions intact. The fixture
-checks real API package creation, completed bytes, SHA-256 manifest and cleanup.
-No external hoster/account, paid service, or production worker is exercised.
+checks real API package creation through the ordinary Core worker scheduler,
+verified SHA-256 completion manifest, local delivery and owned-package cleanup.
+The internal candidate job is admitted only by a constructor-only test setting,
+explicit persisted mode, the loopback-only capability-free namespace, and a
+fixed synthetic source. Normal API admission and production engine inventory
+remain closed. No external hoster/account, paid service, production dispatch,
+or WebDAV integration for pyLoad is exercised.
 
 State machine: upstream collector (0) -> queue (1) -> terminal success or
 failure, through the pinned upstream API; Core does not add any job states or
