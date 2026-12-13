@@ -142,7 +142,11 @@ class BackgroundServices:
         raw = self.settings.pyload_command if name == "pyload" else self.settings.cobalt_command
         if raw:
             argv = json.loads(raw)
-            if not isinstance(argv, list) or not argv or not all(isinstance(x, str) and x for x in argv):
+            # argv[0] must name an executable. Empty subsequent arguments
+            # are valid, notably pyLoad's --pidfile "" foreground mode.
+            if (not isinstance(argv, list) or not argv
+                    or not isinstance(argv[0], str) or not argv[0]
+                    or not all(isinstance(x, str) and "\x00" not in x for x in argv)):
                 raise ValueError("Service command must be a nonempty JSON argv array")
             return argv
         if name == "pyload":

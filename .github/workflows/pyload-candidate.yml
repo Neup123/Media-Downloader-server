@@ -1,0 +1,24 @@
+name: pyLoad prerelease candidate
+on:
+  pull_request:
+    paths:
+      - Dockerfile.pyload-candidate
+      - scripts/fetch_pyload_candidate.py
+      - scripts/prepare_disposable_pyload_profile.py
+      - scripts/smoke_pyload_candidate.py
+      - app/background_services.py
+      - requirements.txt
+      - .github/workflows/pyload-candidate.yml
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  isolated-runtime:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - name: Build exact isolated prerelease candidate
+        run: docker build --file Dockerfile.pyload-candidate --tag downloader-pyload-candidate:test .
+      - name: Verify actual loopback lifecycle without network
+        run: docker run --rm --network none downloader-pyload-candidate:test

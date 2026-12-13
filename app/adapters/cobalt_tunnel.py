@@ -1,0 +1,177 @@
+"""Narrow transport for a Core-owned cobalt instance.
+
+This module does not admit jobs or start services. The worker must hold a
+BackgroundServices lease and enforce the deployment egress policy before
+calling it. No provider cookies are passed to this shared daemon.
+"""
+from __future__ import annotations
+
+import asyncio
+import json
+import re
+from pathlib import Path
+from urllib.parse import parse_qs, urlsplit
+
+import httpx
+
+from app.adapters.generic import effective_settings
+from app.engine_failures import EngineFailure, EngineFailureKind
+from app.security import UnsafeUrlError, validate_target_url
+
+MAX_RESPONSE_BYTES = 64 * 1024
+MEDIA_TYPE_PREFIXES = ("video/", "audio/", "image/")
+MEDIA_TYPES = {"application/octet-stream", "application/ogg"}
+
+
+def eligible_single_post(url: str) -> bool:
+    """Conservative first-pass subset of the pinned upstream service patterns."""
+    try:
+        p = urlsplit(validate_target_url(url, "generic"))
+        if p.scheme != "https" or p.port not in (None, 443) or p.fragment:
+            return False
+        host = p.hostname
+        path = p.path.rstrip("/")
+        query = parse_qs(p.query, keep_blank_values=True, max_num_fields=40)
+        # Reject playlists even on watch URLs; do not strip the collection
+        # context and silently download just one of its entries.
+        if {"list", "playlist", "index", "start_radio"} & set(query):
+            return False
+        if host in {"youtube.com", "www.youtube.com", "m.youtube.com"}:
+            if path == "/watch":
+                return len(query.get("v", [])) == 1 and bool(re.fullmatch(r"[A-Za-z0-9_-]{11}", query["v"][0]))
+            return bool(re.fullmatch(r"/(?:shorts|embed|v)/[A-Za-z0-9_-]{11}", path))
+        if host == "youtu.be":
+            return bool(re.fullmatch(r"/[A-Za-z0-9_-]{11}", path))
+        if host in {"instagram.com", "www.instagram.com"}:
+            return bool(re.fullmatch(r"/(?:p|reel|tv)/[A-Za-z0-9_-]+", path))
+        if host in {"tiktok.com", "www.tiktok.com"}:
+            return bool(re.fullmatch(r"/@[A-Za-z0-9_.-]+/(?:video|photo)/[0-9]+", path))
+        if host in {"x.com", "www.x.com", "twitter.com", "www.twitter.com"}:
+            return bool(re.fullmatch(r"/[A-Za-z0-9_]+/status/[0-9]+", path))
+        if host in {"facebook.com", "www.facebook.com", "m.facebook.com", "web.facebook.com"}:
+            return bool(re.fullmatch(r"/(?:reel/[0-9]+|[A-Za-z0-9_.-]+/videos/[0-9]+)", path))
+    except (ValueError, UnsafeUrlError):
+        return False
+    return False
+
+
+def _base_endpoint(base: str) -> str:
+    try:
+        p = urlsplit(validate_target_url(base, "generic", allow_private=True))
+        if (p.scheme != "http" or p.hostname != "127.0.0.1" or not p.port
+                or p.netloc != f"127.0.0.1:{p.port}" or p.path not in ("", "/")
+                or p.query or p.fragment):
+            raise ValueError
+        return f"http://127.0.0.1:{p.port}"
+    except (ValueError, UnsafeUrlError):
+        raise EngineFailure(EngineFailureKind.UNSUPPORTED, "Invalid local cobalt endpoint") from None
+
+
+def _tunnel_url(base: str, url: str) -> str:
+    try:
+        p = urlsplit(validate_target_url(url, "generic", allow_private=True))
+        if (f"{p.scheme}://{p.netloc}" != base or p.path != "/tunnel"
+                or not p.query or p.fragment):
+            raise ValueError
+        return url
+    except (ValueError, UnsafeUrlError):
+        raise EngineFailure(EngineFailureKind.UNSUPPORTED, "Rejected non-local cobalt tunnel") from None
+
+
+def _status(response: httpx.Response) -> None:
+    if response.status_code != 200:
+        kinds = {401: EngineFailureKind.AUTH_REQUIRED, 403: EngineFailureKind.ACCESS_DENIED,
+                 404: EngineFailureKind.NOT_FOUND, 429: EngineFailureKind.RATE_LIMITED}
+        raise EngineFailure(kinds.get(response.status_code, EngineFailureKind.UNKNOWN),
+                            f"cobalt HTTP status {response.status_code}")
+
+
+async def _resolve(client, base, url):
+    async with client.stream("POST", base + "/", json={
+        "url": url, "alwaysProxy": True, "localProcessing": "disabled",
+    }, headers={"Accept": "application/json"}) as response:
+        _status(response)
+        raw = bytearray()
+        async for chunk in response.aiter_bytes(chunk_size=8192):
+            raw.extend(chunk)
+            if len(raw) > MAX_RESPONSE_BYTES:
+                raise EngineFailure(EngineFailureKind.UNKNOWN, "Oversized cobalt response")
+    try:
+        data = json.loads(raw)
+    except (UnicodeError, ValueError):
+        raise EngineFailure(EngineFailureKind.UNKNOWN, "Invalid cobalt JSON response") from None
+    if not isinstance(data, dict):
+        raise EngineFailure(EngineFailureKind.UNKNOWN, "Invalid cobalt response shape")
+    # Explicitly refuse external redirect/picker/local-processing output. A
+    # later integration can handle picker selections through a separate
+    # validated transport; never treat arbitrary returned URLs as local.
+    if data.get("status") != "tunnel":
+        raise EngineFailure(EngineFailureKind.UNSUPPORTED, "cobalt did not return one local media tunnel")
+    name = data.get("filename")
+    target = data.get("url")
+    if not isinstance(name, str) or not name or not isinstance(target, str):
+        raise EngineFailure(EngineFailureKind.UNKNOWN, "Incomplete cobalt tunnel response")
+    try:
+        name = effective_settings({}, {"filename": name})["filename"]
+    except ValueError:
+        raise EngineFailure(EngineFailureKind.UNKNOWN, "Unsafe cobalt output filename") from None
+    return _tunnel_url(base, target), name
+
+
+async def run_cobalt_tunnel(*, url: str, base_url: str, workdir: Path,
+                            on_progress, on_log, is_cancelled) -> list[Path]:
+    if not eligible_single_post(url):
+        raise EngineFailure(EngineFailureKind.UNSUPPORTED, "Not an admitted single-post cobalt source")
+    base = _base_endpoint(base_url)
+    workdir.mkdir(parents=True, exist_ok=True)
+    partial = None
+    try:
+        async with httpx.AsyncClient(timeout=httpx.Timeout(30.0, connect=5.0),
+                                     trust_env=False, follow_redirects=False) as client:
+            if await is_cancelled():
+                raise asyncio.CancelledError
+            target, name = await _resolve(client, base, url)
+            destination = workdir / name
+            candidate = workdir / (name + ".part")
+            if destination.exists() or destination.is_symlink():
+                raise EngineFailure(EngineFailureKind.UNKNOWN, "cobalt output already exists")
+            await on_log("Starting local cobalt media tunnel")
+            async with client.stream("GET", target, headers={"Accept-Encoding": "identity"}) as response:
+                _status(response)
+                mime = response.headers.get("content-type", "").split(";", 1)[0].strip().lower()
+                if not (mime.startswith(MEDIA_TYPE_PREFIXES) or mime in MEDIA_TYPES):
+                    raise EngineFailure(EngineFailureKind.NO_OUTPUT, "cobalt tunnel did not return media")
+                if response.headers.get("content-encoding", "identity").lower() != "identity":
+                    raise EngineFailure(EngineFailureKind.UNKNOWN, "Unexpected cobalt media encoding")
+                length = response.headers.get("content-length")
+                total = int(length) if length and length.isascii() and length.isdecimal() and len(length) <= 20 else None
+                if length is not None and (total is None or total <= 0):
+                    raise EngineFailure(EngineFailureKind.NO_OUTPUT, "Invalid cobalt media length")
+                downloaded = 0
+                # Exclusive creation avoids following existing files/symlinks.
+                with candidate.open("xb") as output:
+                    partial = candidate
+                    async for chunk in response.aiter_raw(chunk_size=65536):
+                        if await is_cancelled():
+                            raise asyncio.CancelledError
+                        output.write(chunk)
+                        downloaded += len(chunk)
+                        if total is not None and downloaded > total:
+                            raise EngineFailure(EngineFailureKind.NO_OUTPUT, "cobalt media length mismatch")
+                        await on_progress({"state": "downloading", "downloaded_bytes": downloaded,
+                                           "total_bytes": total, "percent": None if total is None else downloaded * 100 / total,
+                                           "speed_bytes_per_second": None, "eta_seconds": None, "filename": name})
+                if not downloaded or (total is not None and downloaded != total):
+                    raise EngineFailure(EngineFailureKind.NO_OUTPUT, "Incomplete cobalt media")
+                if await is_cancelled():
+                    raise asyncio.CancelledError
+                # The worker owns an isolated per-job work directory. Do not
+                # publish a partial artifact or overwrite an existing output.
+                destination.hardlink_to(partial)
+                return [destination]
+    except httpx.HTTPError:
+        # Never retain the exception's URL, which may contain tunnel tokens.
+        raise EngineFailure(EngineFailureKind.NETWORK, "cobalt local transport failed") from None
+    finally:
+        if partial is not None:
+            partial.unlink(missing_ok=True)
