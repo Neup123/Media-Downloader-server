@@ -82,15 +82,29 @@ def main():
                 created_jobs.append(identifier)
                 return identifier
 
+            def remedy(who, filename, selected=None):
+                data = {"owner_id": who, "url": SOURCE + filename}
+                if selected is not None:
+                    data["cookies_file"] = selected
+                reply = client.post("/cookie-remedy", json=data)
+                assert reply.status_code == 200
+                assert set(reply.json()) == {"required"}
+                return reply.json()["required"]
+
+            assert not remedy("admin", "recording-finite.m3u8")
             missing = asyncio.run(submit("admin", "recording-finite.m3u8", None))
             failed = wait_failure(client, missing)
             assert "authentication" in (failed.get("error") or "").lower()
             assert failed["failure_reason"] == "cookie_auth_required"
+            assert remedy("admin", "recording-finite.m3u8")
+            assert not remedy("bob", "recording-finite.m3u8", names["bob"])
             invalid = asyncio.run(submit("bob", "recording-finite.m3u8", names["bob"]))
             failed = wait_failure(client, invalid)
             assert "cookie" in (failed.get("error") or "").lower()
             assert failed["failure_reason"] == "cookie_auth_required"
+            assert remedy("bob", "recording-finite.m3u8", names["bob"])
             upload("admin", "accepted")
+            assert not remedy("admin", "recording-finite.m3u8", names["admin"])
             rows = client.get("/cookies")
             rows.raise_for_status()
             flags = {row["filename"]: row.get("authentication_status") for row in rows.json()}
@@ -110,6 +124,8 @@ def main():
                 "content_base64": base64.b64encode(provisioned.encode()).decode(),
             }).raise_for_status()
             client.delete("/cookies/" + names["admin"]).raise_for_status()
+            assert not remedy("admin", "recording-finite.m3u8")
+            assert remedy("bob", "recording-finite.m3u8", names["bob"])
             inherited = asyncio.run(submit("admin", "recording-finite.m3u8", None))
             job = wait_for_job(client, inherited, "n-m3u8dl-re", "administrator cookie")
             verify_remote_files(job, inspect_original_files(inherited), label="Administrator-provided manifest")
@@ -118,6 +134,7 @@ def main():
             assert "cookie" in (failed_again.get("error") or "").lower()
             assert failed_again["failure_reason"] == "cookie_auth_required"
             print("Owner cookie precedence, administrator fallback, 401 status, protected HLS/DASH and remote SHA-256 PASS", flush=True)
+            print("Actual manifest re-paste remedy: missing/rejected, replacement, owner isolation, silent fallback PASS", flush=True)
         finally:
             for identifier in created_jobs:
                 current = client.get("/jobs/" + identifier)

@@ -30,6 +30,19 @@ class MediaPreviewIn(BaseModel):
 
 
 
+class CookieRemedyIn(BaseModel):
+    """Trusted gateway supplies the same owner selection used on submission."""
+    model_config = ConfigDict(extra="forbid")
+    owner_id: str = Field(min_length=1, max_length=255)
+    url: str = Field(min_length=8, max_length=4096)
+    cookies_file: str | None = Field(default=None, min_length=1, max_length=128)
+    engine: Literal["auto", "n-m3u8dl-re"] = "auto"
+
+
+class CookieRemedyOut(BaseModel):
+    required: bool
+
+
 class DirectMetadataIn(BaseModel):
     model_config = ConfigDict(extra="forbid")
     url: str = Field(min_length=8, max_length=4096)
