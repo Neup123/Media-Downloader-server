@@ -113,6 +113,8 @@ async def verify_package_handoff(root, manager, settings, sessions):
         finally:
             task.cancel()
             await asyncio.gather(task, return_exceptions=True)
+            for active in tuple(worker._active):
+                active.cancel()
             await asyncio.gather(*worker._active, return_exceptions=True)
         assert len(records) == 1 and records[0]["verified"] and requests
         destination = Path(records[0]["path"])

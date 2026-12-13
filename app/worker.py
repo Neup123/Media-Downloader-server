@@ -176,7 +176,7 @@ class JobWorker:
         for job in queued_jobs:
             if len(selected) >= slots:
                 break
-            limit = self.settings.max_concurrent_per_engine.get(job.engine, 1)
+            limit = 1 if job.engine == "pyload" else self.settings.max_concurrent_per_engine.get(job.engine, 1)
             if engine_counts.get(job.engine, 0) >= limit:
                 continue
             selected.append(job)
@@ -373,6 +373,14 @@ class JobWorker:
         verified_output = False
         output_engine = None
         try:
+            if engine == "pyload":
+                # Reject non-fixture jobs before any recovery or delivery, too.
+                from urllib.parse import urlsplit
+                parsed = urlsplit(url)
+                if (owner_id is not None or overrides or parsed.scheme != "http"
+                        or parsed.hostname != "192.0.0.9" or parsed.path != "/fixture.bin"
+                        or parsed.username or parsed.password or parsed.query or parsed.fragment):
+                    raise ValueError("Isolated pyLoad candidate accepts fixture jobs only")
             # A workspace error must pass through the normal FAILED transition.
             workdir = (self.settings.data_dir / "jobs" / job_id).resolve()
             workdir.mkdir(parents=True, exist_ok=True)
@@ -502,9 +510,6 @@ class JobWorker:
                     )
                 elif engine == "pyload":
                     # Internal fixture only; public job admission is unchanged.
-                    # Never let the candidate use an owner token or arbitrary options.
-                    if owner_id is not None or overrides:
-                        raise ValueError("Isolated pyLoad candidate accepts fixture jobs only")
                     await self.services.acquire("pyload", job_id)
                     try:
                         key = self.services.pyload_candidate_authorization(job_id)
