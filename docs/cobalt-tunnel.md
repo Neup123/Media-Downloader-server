@@ -1,0 +1,5 @@
+# Cobalt narrow tunnel transport (#162)
+
+Independent adapter candidate; not an enabled engine or fallback. Reuses Core URL and filename validation and typed failures. Only exact, explicit HTTPS post paths on the first five supported platform families are admitted, never collection/channel/ambiguous links. The caller must own a service lease and deploy with verified egress restrictions. Only a fixed IPv4 loopback instance and its exact /tunnel endpoint are accepted. API and media requests ignore environment proxies and never follow redirects. An oversized/malformed API response, non-media response, empty/incomplete transfer, and cancellation must not publish a file; provider tunnel tokens are omitted from errors/log callbacks.
+
+This intentionally does not implement picker/carousel outputs, credentials, or direct CDN redirect handling yet. It does not expose a worker path until those restrictions and provenance are integrated. Upstream contract: https://github.com/imputnet/cobalt/blob/a636575b09de1fc55d9b8cd98cac88f5f2f16b42/docs/api.md .
