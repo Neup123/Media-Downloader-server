@@ -55,8 +55,24 @@ verified SHA-256 completion manifest, local delivery and owned-package cleanup.
 The internal candidate job is admitted only by a constructor-only test setting,
 explicit persisted mode, the loopback-only capability-free namespace, and a
 fixed synthetic source. Normal API admission and production engine inventory
-remain closed. No external hoster/account, paid service, production dispatch,
-or WebDAV integration for pyLoad is exercised.
+remain closed. No external hoster/account, paid service or production dispatch is exercised.
+
+## Isolated real Nextcloud delivery
+
+The same candidate workflow also starts a disposable Nextcloud 35.0.2
+container with no external network, then runs the existing worker smoke
+in its loopback-only network namespace. The actual pyLoad package
+handoff, canonical delivery settings writer, encrypted WebDAV password,
+completion manifest and authenticated Nextcloud streaming readback are
+exercised together. The fixture verifies the delivered size and SHA-256,
+and checks that no local destination was used. Only a fixed loopback DAV
+destination is enabled in this test, after verifying the namespace and
+dropping the candidate's capabilities. The ordinary source restrictions
+and production admission are unchanged. The temporary server and its
+volume are removed at the end of the run.
+
+This is a candidate acceptance step, not a production deployment or
+proof of any third-party hoster, premium account, or real CAPTCHA flow.
 
 State machine: upstream collector (0) -> queue (1) -> terminal success or
 failure, through the pinned upstream API; Core does not add any job states or
