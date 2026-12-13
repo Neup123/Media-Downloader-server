@@ -35,3 +35,34 @@ jobs:
             -ec 'test "$(ls /sys/class/net)" = lo; ip address add 192.0.0.9/32 dev lo; \
             test -z "$(ip route show default)"; exec setpriv --reuid=10001 --regid=10001 --clear-groups \
             --bounding-set=-all --no-new-privs env HOME=/data USER=downloader LOGNAME=downloader python -u scripts/smoke_pyload_candidate.py'
+
+
+      - name: Verify isolated worker delivery to disposable Nextcloud
+        shell: bash
+        run: |
+          set -euo pipefail
+          export NEXTCLOUD_ADMIN_PASSWORD="$(python -c 'import secrets; print(secrets.token_urlsafe(32))')"
+          echo "::add-mask::$NEXTCLOUD_ADMIN_PASSWORD"
+          name="pyload-nextcloud-${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}"
+          trap 'docker rm -f -v "$name" >/dev/null 2>&1 || true' EXIT
+          docker run -d --name "$name" --network none \
+            -e SQLITE_DATABASE=nextcloud.db -e NEXTCLOUD_ADMIN_USER=admin \
+            -e NEXTCLOUD_ADMIN_PASSWORD -e NEXTCLOUD_TRUSTED_DOMAINS=127.0.0.1 \
+            nextcloud:35.0.2-apache >/dev/null
+          ready=0
+          for _ in $(seq 1 90); do
+            if docker exec "$name" curl --fail --silent http://127.0.0.1/status.php 2>/dev/null \
+              | python -c 'import json,sys; assert json.load(sys.stdin)["installed"] is True' 2>/dev/null; then
+              ready=1
+              break
+            fi
+            sleep 3
+          done
+          test "$ready" = 1
+          docker run --rm --network "container:$name" --user root --cap-add NET_ADMIN \
+            --entrypoint sh -e PYLOAD_ISOLATED_PACKAGE_SMOKE=1 \
+            -e PYLOAD_ISOLATED_WEBDAV_SMOKE=1 -e NEXTCLOUD_ADMIN_PASSWORD \
+            downloader-pyload-candidate:test \
+            -ec 'test "$(ls /sys/class/net)" = lo; ip address add 192.0.0.9/32 dev lo; \
+            test -z "$(ip route show default)"; exec setpriv --reuid=10001 --regid=10001 --clear-groups \
+            --bounding-set=-all --no-new-privs env HOME=/data USER=downloader LOGNAME=downloader python -u scripts/smoke_pyload_candidate.py'
