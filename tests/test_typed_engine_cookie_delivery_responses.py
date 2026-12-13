@@ -78,6 +78,7 @@ def test_all_documented_response_models_match_runtime_openapi(client):
     )
     models = {
         ("/engines", "get"): "EngineStatusOut",
+        ("/manifest-cookie-remedy", "post"): "ManifestCookieRemedyOut",
         ("/engines/{engine_name}/options", "get"): "EngineOptionsOut",
         ("/cookies", "get"): "CookieFileOut",
         ("/cookies/{filename}", "put"): "CookieUploadedOut",
