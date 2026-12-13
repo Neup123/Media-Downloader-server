@@ -22,7 +22,7 @@ from fastapi.exception_handlers import request_validation_exception_handler
 from fastapi.exceptions import RequestValidationError
 from fastapi.responses import FileResponse, HTMLResponse, JSONResponse, StreamingResponse
 from sqlalchemy import select, cast, or_, Text, delete
-from sqlalchemy.exc import IntegrityError
+from sqlalchemy.exc import IntegrityError, SQLAlchemyError
 from sqlalchemy.orm import Session
 
 from app.adapters.aria2 import Aria2Rpc
@@ -109,7 +109,9 @@ def create_app(settings: Settings | None = None, start_worker: bool = True) -> F
         if request.url.path == "/api/v1/preview":
             return JSONResponse(
                 status_code=422,
-                content={"detail": jsonable_encoder(exc.errors()), "reason_code": "malformed_link"},
+                content={"detail": [{key: value for key, value in item.items()
+                                     if key in {"loc", "type", "msg"}}
+                                    for item in exc.errors()], "reason_code": "malformed_link"},
             )
         # Pydantic's default error details include the original input. Never
         # echo malformed credentials (including arbitrary nested input).
@@ -172,22 +174,29 @@ def create_app(settings: Settings | None = None, start_worker: bool = True) -> F
             # test installs that permit private targets for other engines.
             allow_private = config.allow_private_targets and payload.engine == "yt-dlp"
             url = validate_target_url(payload.url, payload.engine, allow_private)
+            if payload.cookies_file is not None:
+                validate_owner_cookie_selection(payload.owner_id, url, payload.cookies_file)
             if not allow_private:
                 await asyncio.to_thread(preflight_source_dns, url)
             if payload.engine == "gallery-dl":
                 result = await inspect_gallery_dl(url, max_entries=payload.max_entries, offset=payload.offset)
             else:
                 source = None
-                if payload.cookies_file is not None:
-                    validate_owner_cookie_selection(payload.owner_id, url, payload.cookies_file)
-                    source = cookie_source_path(config.data_dir / "cookies", payload.cookies_file)
-                elif payload.owner_id is not None:
-                    source = provided_cookie_for_url(config.data_dir, url)
+                try:
+                    if payload.cookies_file is not None:
+                        source = cookie_source_path(config.data_dir / "cookies", payload.cookies_file)
+                    elif payload.owner_id is not None:
+                        source = provided_cookie_for_url(config.data_dir, url)
+                except (ValueError, OSError):
+                    raise PreviewError("Media preview could not be checked") from None
                 if source is None:
                     result = await inspect_ytdlp(url, max_entries=payload.max_entries, offset=payload.offset)
                 else:
                     try:
                         with materialize_cookie_file(source, config.data_dir / "preview", config.encryption_key) as cookie:
+                            # Do not let a multi-site browser export accompany a
+                            # preview of an unrelated redirect destination.
+                            validate_provided_cookie_export(cookie.read_bytes(), urlsplit(url).hostname or "")
                             try:
                                 result = await inspect_ytdlp(url, max_entries=payload.max_entries,
                                                             offset=payload.offset, cookie_file=cookie)
@@ -200,14 +209,25 @@ def create_app(settings: Settings | None = None, start_worker: bool = True) -> F
                         # Shared credentials are never disclosed, even on failure.
                         if payload.cookies_file is None:
                             raise PreviewError("Media preview could not be checked") from None
-                        if record_cookie_auth_rejection(session, payload.cookies_file, exc.fingerprint):
+                        try:
+                            if not record_cookie_auth_rejection(session, payload.cookies_file, exc.fingerprint):
+                                raise PreviewError("Media preview could not be checked") from None
                             session.commit()
+                        except SQLAlchemyError:
+                            session.rollback()
+                            raise PreviewError("Media preview could not be checked") from None
                         # A concurrent replacement must be allowed to try.
                         if current_cookie_auth_fingerprint(source) != exc.fingerprint:
                             raise PreviewError("Media preview could not be checked") from None
                         raise PreviewError("Source requires valid site cookies", "cookie_auth_required") from None
-                    except EngineFailure:
+                    except (EngineFailure, ValueError, OSError):
                         raise PreviewError("Media preview could not be checked") from None
+                    # Private thumbnail URLs can carry reusable upstream
+                    # capability tokens. Keep authenticated preview metadata
+                    # but omit those URLs from both root and list entries.
+                    result["thumbnail"] = None
+                    for entry in result.get("entries", []):
+                        entry["thumbnail"] = None
             if payload.engine != "yt-dlp" or not engine_permitted(session, "bbdown"):
                 result.pop("bbdown_engine", None)
             if (payload.engine == "yt-dlp" and payload.offset == 0

@@ -257,6 +257,10 @@ def local_preview_source():
             pass
 
         def _respond(self, send_body: bool):
+            if self.path == "/protected.mp4" and self.headers.get("Cookie") != "fixture=allowed":
+                self.send_response(401)
+                self.end_headers()
+                return
             if self.path == "/missing":
                 self.send_response(404)
                 self.end_headers()
@@ -329,3 +333,17 @@ def test_only_dedicated_exact_source_401_is_cookie_requirement():
             _source_http_error(status, url), source_url=SOURCE,
             source_fetched=False, dedicated_claim=dedicated,
         ) == expected
+
+
+def test_real_structured_probe_uses_native_cookie_file(local_preview_source, tmp_path):
+    import asyncio
+    from app.discovery import inspect_ytdlp
+
+    url = f"{local_preview_source}/protected.mp4"
+    with pytest.raises(PreviewError):
+        asyncio.run(inspect_ytdlp(url))
+    cookie = tmp_path / "fixture.txt"
+    cookie.write_text("# Netscape HTTP Cookie File\n127.0.0.1\tFALSE\t/\tFALSE\t0\tfixture\tallowed\n")
+    result = asyncio.run(inspect_ytdlp(url, cookie_file=cookie))
+    assert result["kind"] == "video"
+    assert result["formats"]
