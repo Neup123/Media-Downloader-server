@@ -13,10 +13,8 @@ from e2e_live_webdav import api_client, configure_webdav, wait_for_services
 from e2e_p2_site_webdav import inspect_original_files, verify_remote_files
 
 SOURCE = "https://commons.wikimedia.org/wiki/File:Example.jpg"
-# Wikimedia User-Agent policy: identify the automated client and its project.
-USER_AGENT = "DownloaderServerDiagnosticBot/1.0 (https://github.com/Neup123/Media-Downloader-server)"
+CATEGORY = "https://commons.wikimedia.org/wiki/Category:Sun_Setting_over_a_Lake"
 OPTIONS = {
-    "extractor.wikimedia.useragent": USER_AGENT,
     # The upstream extractor may enumerate image revisions; explicitly request
     # the first file rather than assuming a File: page yields exactly one.
     "extractor.file-range": "1",
@@ -79,6 +77,16 @@ def main() -> None:
     preflight_source_dns(SOURCE)
     wait_for_services()
     with api_client() as client:
+        # Exercise the actual flat category metadata path, not a crawl or download.
+        preview = client.post("/preview", json={"url": CATEGORY, "engine": "gallery-dl", "max_entries": 1})
+        if preview.status_code != 200:
+            report("category_preview_failed", http_status=preview.status_code)
+            raise RuntimeError("Bounded Commons category preview failed")
+        entries = preview.json().get("entries", [])
+        if len(entries) != 1 or not entries[0].get("selection_id"):
+            report("category_preview_unexpected")
+            raise RuntimeError("Expected one selectable Commons category entry")
+        print("Commons flat category preview: one bounded selectable entry PASS", flush=True)
         configure_webdav(client)
         response = client.post("/jobs", json={
             "url": SOURCE, "engine": "gallery-dl",
