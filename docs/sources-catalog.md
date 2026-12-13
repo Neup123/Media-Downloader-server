@@ -77,7 +77,7 @@ Free downloading works with waiting times and speed caps; a premium account for 
 
 Nothing downloads from these sources until the site's cookies are in the vault (or provisioned by an admin).
 
-- [Instagram](https://www.instagram.com/) — yt-dlp, cobalt fallback. A logged-in account's cookies are required for most content today; they unlock posts, reels, stories and full carousels at original quality. (An occasional public post may work without — to verify at integration.)
+- [Instagram](https://www.instagram.com/) — yt-dlp, cobalt fallback. The optional guarded cobalt candidate handles one public post, including an ordered carousel of photo/video items via local tunnels only; it does not fetch thumbnails or optional audio, does not support account cookies, and must deliver all items or fail the job. The pinned extractor contract and synthetic loopback transport are covered; actual public-provider acceptance remains to verify. Access to non-public content requires the user's authorized account through a compatible engine.
 - [LinkedIn](https://www.linkedin.com/) — yt-dlp. Account cookies are required for most video downloads.
 
 ## 4. Account required
