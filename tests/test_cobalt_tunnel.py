@@ -65,10 +65,11 @@ def local_api():
         def do_GET(self):
             self.server.requests.append(("GET", self.path))
             self.server.authorization.append(self.headers.get("Authorization"))
-            self.send_response(self.server.code)
-            if self.server.code == 302:
+            code, mime = self.server.item_responses.get(self.path, (self.server.code, self.server.mime))
+            self.send_response(code)
+            if code == 302:
                 self.send_header("Location", self.server.base + "/private")
-            self.send_header("Content-Type", self.server.mime)
+            self.send_header("Content-Type", mime)
             self.send_header("Content-Length", str(self.server.length))
             self.end_headers()
             self.wfile.write(b"synthetic fixture bytes")
@@ -80,6 +81,7 @@ def local_api():
     server.reply = None
     server.code = 200
     server.mime = "video/mp4"
+    server.item_responses = {}
     server.length = len(b"synthetic fixture bytes")
     thread = Thread(target=server.serve_forever, daemon=True)
     thread.start()
@@ -187,3 +189,73 @@ def test_invalid_local_key_never_sends_request(local_api, tmp_path, key):
     with pytest.raises(ValueError):
         run(local_api, tmp_path, api_key=key)
     assert not local_api.requests
+
+
+INSTAGRAM_POST = "https://www.instagram.com/p/ABC_123/"
+
+
+def set_carousel(api):
+    api.reply = {"status": "picker", "picker": [
+        {"type": "photo", "url": api.base + "/tunnel?id=photo", "thumb": "https://example.com/thumb.jpg"},
+        {"type": "video", "url": api.base + "/tunnel?id=video"},
+    ]}
+    api.item_responses = {
+        "/tunnel?id=photo": (200, "image/jpeg"),
+        "/tunnel?id=video": (200, "video/mp4"),
+    }
+
+
+def test_instagram_carousel_returns_all_items(local_api, tmp_path):
+    set_carousel(local_api)
+    files = run(local_api, tmp_path, url=INSTAGRAM_POST)
+    assert files == [tmp_path / "instagram_item_01.jpg", tmp_path / "instagram_item_02.mp4"]
+    assert all(f.read_bytes() == b"synthetic fixture bytes" for f in files)
+    assert sorted(tmp_path.iterdir()) == sorted(files)
+    assert local_api.requests == [("POST", "/"), ("GET", "/tunnel?id=photo"), ("GET", "/tunnel?id=video")]
+
+
+def test_picker_validates_all_tunnels_before_fetching(local_api, tmp_path):
+    set_carousel(local_api)
+    local_api.reply["picker"][1]["url"] = "https://example.com/video.mp4"
+    with pytest.raises(EngineFailure):
+        run(local_api, tmp_path, url=INSTAGRAM_POST)
+    assert local_api.requests == [("POST", "/")]
+    assert not list(tmp_path.iterdir())
+
+
+@pytest.mark.parametrize("failure", [(429, "video/mp4"), (200, "text/html"), (200, "image/jpeg")])
+def test_picker_rolls_back_first_item_if_second_fails(local_api, tmp_path, failure):
+    set_carousel(local_api)
+    local_api.item_responses["/tunnel?id=video"] = failure
+    with pytest.raises(EngineFailure):
+        run(local_api, tmp_path, url=INSTAGRAM_POST)
+    assert len(local_api.requests) == 3
+    assert not list(tmp_path.iterdir())
+
+
+def test_picker_collision_preserves_existing_file(local_api, tmp_path):
+    set_carousel(local_api)
+    existing = tmp_path / "instagram_item_02.mp4"
+    existing.write_bytes(b"existing")
+    with pytest.raises(EngineFailure):
+        run(local_api, tmp_path, url=INSTAGRAM_POST)
+    assert list(tmp_path.iterdir()) == [existing]
+    assert existing.read_bytes() == b"existing"
+
+
+def test_picker_rejects_duplicate_tunnel(local_api, tmp_path):
+    set_carousel(local_api)
+    local_api.reply["picker"][1]["url"] = local_api.reply["picker"][0]["url"]
+    with pytest.raises(EngineFailure):
+        run(local_api, tmp_path, url=INSTAGRAM_POST)
+    assert local_api.requests == [("POST", "/")]
+
+
+def test_picker_is_not_general_playlist_or_audio_admission(local_api, tmp_path):
+    set_carousel(local_api)
+    with pytest.raises(EngineFailure):
+        run(local_api, tmp_path)
+    local_api.reply["audio"] = local_api.base + "/tunnel?id=audio"
+    with pytest.raises(EngineFailure):
+        run(local_api, tmp_path, url=INSTAGRAM_POST)
+    assert all(method == "POST" for method, _ in local_api.requests)
