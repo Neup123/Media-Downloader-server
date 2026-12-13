@@ -50,6 +50,12 @@ async def wait_closed():
 
 
 async def smoke():
+    installed = subprocess.check_output(
+        [INTERPRETER, "-c", "from importlib.metadata import version; print(version('pyload-ng'))"],
+        text=True, timeout=10,
+    ).strip()
+    assert installed == "0.5.0b3.dev102", "Unexpected installed pyload-ng distribution"
+    print("PINNED_DISTRIBUTION=PASS VERSION=" + installed, flush=True)
     with tempfile.TemporaryDirectory(prefix="pyload-candidate-") as directory:
         root = Path(directory)
         profile = root / "services" / "pyload"
@@ -89,7 +95,9 @@ async def smoke():
                 assert (await client.get(url, headers={"X-API-Key": "invalid"})).status_code in (401, 403)
                 response = await client.get(url, headers={"X-API-Key": key})
                 response.raise_for_status()
-                assert "0.5.0b3.dev102" in str(response.json())
+                # Upstream pyload.__version__ uses packaging.Version.base_version.
+                # The authenticated HTTP API deliberately omits the pre-release suffix.
+                assert response.json() == "0.5.0", "Unexpected pyLoad server base version"
             child = manager.services["pyload"].process
             await asyncio.sleep(1)
             rss = next(line for line in Path(f"/proc/{child.pid}/status").read_text().splitlines()
