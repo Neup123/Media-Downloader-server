@@ -64,3 +64,9 @@ def pyload_isolated_worker_allowed(settings) -> bool:
 def pyload_candidate_permitted(session: Session, settings) -> bool:
     from app.background_services import service_mode, ServiceMode
     return pyload_isolated_worker_allowed(settings) and service_mode(session, "pyload") != ServiceMode.OFF
+
+
+def telegram_candidate_permitted(settings) -> bool:
+    """Internal candidate jobs only; no public engine registry admission."""
+    from app.telegram_gateway import candidate_runtime_ready
+    return candidate_runtime_ready(settings)
