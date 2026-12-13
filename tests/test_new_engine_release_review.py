@@ -165,3 +165,40 @@ def test_malformed_github_entry_fails_closed(rows):
     row = next(r for r in plan("", "ARG BBDOWN_VERSION=v1.0\n", lambda _: rows)
                if r["engine"] == "BBDown")
     assert row["outcome"] == "discovery_failed" and not row["review_required"]
+
+
+def test_separate_candidate_uses_actual_pin_and_stable_only_review(tmp_path):
+    from scripts.fetch_pyload_candidate import VERSION
+    from scripts.new_engine_release_review import candidate_install_pins
+    docker = "ARG COBALT_VERSION=11.7.1\nFROM runtime AS cobalt-runtime\nFROM runtime AS production\n"
+    (tmp_path / "Dockerfile.pyload-candidate").write_text(
+        "COPY scripts/fetch_pyload_candidate.py /tmp/fetch_pyload_candidate.py\n")
+    pins = candidate_install_pins(tmp_path, docker)
+    assert pins == {"pyLoad": VERSION, "cobalt": "11.7.1"}
+
+    def reader(url):
+        if "pypi.org" in url:
+            return release("0.5.0")
+        return [github_release("v11.8.0"), github_release("v12.0.0-beta")]
+    rows = {r["engine"]: r for r in plan("", docker, reader, candidate_pins=pins)}
+    assert rows["pyLoad"]["current"] == VERSION
+    assert rows["pyLoad"]["candidate"] == "0.5.0"
+    assert rows["cobalt"]["candidate"] == "v11.8.0"
+    for engine in ("pyLoad", "cobalt"):
+        assert rows[engine]["integration_scope"] == "candidate_only"
+        assert rows[engine]["review_required"]
+    assert rows["musicdl"]["integration_scope"] == "not_integrated"
+
+
+def test_production_pin_precedes_separate_pyload_candidate():
+    row = check_engine("pyLoad", "pyload-ng==0.5.0", "", lambda _: release("0.5.1"),
+                       candidate_pin="0.5.0b3.dev102")
+    assert row["current"] == "0.5.0"
+    assert row["integration_scope"] == "production"
+
+
+def test_candidate_watch_refuses_installer_drift(tmp_path):
+    from scripts.new_engine_release_review import candidate_install_pins
+    (tmp_path / "Dockerfile.pyload-candidate").write_text("RUN pip install pyload-ng\n")
+    with pytest.raises(ValueError, match="installer changed"):
+        candidate_install_pins(tmp_path, "")
