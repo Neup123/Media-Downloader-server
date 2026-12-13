@@ -1,0 +1,11 @@
+# Use only with compose.egress.yaml and a private, disposable candidate project.
+services:
+  downloader-server:
+    build:
+      target: telegram-runtime
+    image: downloader-telegram-candidate:local
+    environment:
+      TELEGRAM_GUARDED_RUNTIME: "true"
+volumes:
+  downloader-data:
+    name: ${TELEGRAM_CANDIDATE_DATA_VOLUME:-downloader-telegram-candidate-data}
