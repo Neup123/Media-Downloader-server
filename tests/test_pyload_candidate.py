@@ -69,7 +69,7 @@ class Fixture:
                     (folder / "fixture.bin").unlink()
                     folder.rmdir()
                 elif self.fault == "source-replaced":
-                    (folder / "fixture.bin").rename(folder / "original.bin")
+                    (folder / "fixture.bin").rename(self.root / "original.bin")
                     (folder / "fixture.bin").write_bytes(DATA)
                 elif self.fault == "extra-file":
                     (folder / "unrelated.bin").write_bytes(b"not owned by handoff")
@@ -153,8 +153,8 @@ def test_source_cleanup_refuses_unknown_entries(tmp_path, fault):
     assert fixture.deleted
     assert not list(work.iterdir())
     assert (fixture.root / fixture.label / "fixture.bin").read_bytes() == DATA
-    other = "unrelated.bin" if fault == "extra-file" else "original.bin"
-    assert (fixture.root / fixture.label / other).is_file()
+    other = fixture.root / fixture.label / "unrelated.bin" if fault == "extra-file" else fixture.root / "original.bin"
+    assert other.is_file()
 
 
 def test_completed_source_cleanup_leaves_other_package_alone(tmp_path):
