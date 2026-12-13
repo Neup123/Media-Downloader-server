@@ -14,11 +14,12 @@ TABLE_HEAD = (
 )
 
 
-def table(meta=0, loop=0, private10=0, private192=0):
+def table(meta=0, loop=0, private10=0, private172=0, private192=0):
     return TABLE_HEAD + (
         f" {meta} {meta*50} REJECT all -- * * 0.0.0.0/0 169.254.0.0/16 reject-with icmp-port-unreachable\n"
         f" {loop} {loop*50} REJECT all -- * * 0.0.0.0/0 127.0.0.0/8 reject-with icmp-port-unreachable\n"
         f" {private10} {private10*50} REJECT all -- * * 0.0.0.0/0 10.0.0.0/8 reject-with icmp-port-unreachable\n"
+        f" {private172} {private172*50} REJECT all -- * * 0.0.0.0/0 172.16.0.0/12 reject-with icmp-port-unreachable\n"
         f" {private192} {private192*50} REJECT all -- * * 0.0.0.0/0 192.168.0.0/16 reject-with icmp-port-unreachable\n"
     )
 
@@ -26,8 +27,9 @@ def table(meta=0, loop=0, private10=0, private192=0):
 def test_reject_packet_counters_are_matched_by_exact_destination():
     assert reject_packets(table(meta=7), "169.254.0.0/16") == 7
     assert reject_packets(table(loop=3), "127.0.0.0/8") == 3
+    assert reject_packets(table(private172=4), "172.16.0.0/12") == 4
     with pytest.raises(AcceptanceError):
-        reject_packets(table(), "172.16.0.0/12")
+        reject_packets(table(), "100.64.0.0/10")
 
 
 def test_private_probe_must_fail_closed_if_curl_succeeds():
@@ -39,8 +41,8 @@ def test_private_probe_must_fail_closed_if_curl_succeeds():
 
 def test_full_probe_requires_kernel_counter_confirmation():
     tables = iter([table(), table(meta=1, loop=1),
-                   table(meta=1, loop=1, private10=1, private192=1),
-                   table(meta=2, loop=1, private10=1, private192=1)])
+                   table(meta=1, loop=1, private10=1, private172=1, private192=1),
+                   table(meta=2, loop=1, private10=1, private172=1, private192=1)])
     seen = []
 
     def fake_run(compose, args):
@@ -58,7 +60,9 @@ def test_full_probe_requires_kernel_counter_confirmation():
     assert report["metadata_destination"] == "blocked_by_ipv4_reject_counter"
     assert report["actual_http_redirect"] == "blocked_by_ipv4_reject_counter"
     assert report["rfc1918_10_and_192_ranges"] == "blocked_by_ipv4_reject_counters"
+    assert report["rfc1918_172_range"] == "blocked_by_ipv4_reject_counter"
     assert report["production_approved"] is False
+    assert any("probe.invalid:80:172.16.0.1" in args for args in seen)
     assert any("--resolve" in args for args in seen)
     assert any("--location" in args for args in seen)
     assert sum("ip6tables" in args for args in seen) >= 2
@@ -77,8 +81,13 @@ def test_curl_error_alone_is_not_accepted_without_kernel_packet_count():
             verify(["docker", "compose"])
 
 
-def test_private_ipv4_socket_failure_without_kernel_reject_is_not_a_pass():
-    tables = iter([table(), table(meta=1, loop=1), table(meta=1, loop=1)])
+@pytest.mark.parametrize("counts", [
+    dict(private10=0, private172=1, private192=1),
+    dict(private10=1, private172=0, private192=1),
+    dict(private10=1, private172=1, private192=0),
+])
+def test_private_ipv4_socket_failure_without_kernel_reject_is_not_a_pass(counts):
+    tables = iter([table(), table(meta=1, loop=1), table(meta=1, loop=1, **counts)])
 
     def fake_run(_compose, args):
         if "-L" in args:
