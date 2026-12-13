@@ -17,7 +17,7 @@ CATEGORY = "https://commons.wikimedia.org/wiki/Category:Sun_Setting_over_a_Lake"
 # Public-domain fixture listed in the category, independently identified by
 # its Commons description page (File:Beispiel.jpg) and original-file checksum.
 SELECTED_CATEGORY = "https://commons.wikimedia.org/wiki/Category:German-language_image_placeholders"
-SELECTED_FILE = "https://upload.wikimedia.org/wikipedia/commons/2/23/Beispiel.jpg"
+SELECTED_TITLE = "File:Beispiel.jpg"
 SELECTED_SHA1 = "ad8dce3c0c20858b108fb4ab73ac8d8231ab5285"
 SELECTED_SIZE = 13784
 OPTIONS = {
@@ -108,9 +108,6 @@ def submit_and_wait(client, url, overrides):
 
 def verify_category_selection(client):
     import subprocess
-    from app.gallery_selection import gallery_url_identity
-
-    expected_id = gallery_url_identity(SELECTED_FILE)
     preview = client.post("/preview", json={
         "url": SELECTED_CATEGORY, "engine": "gallery-dl", "max_entries": 50,
     })
@@ -118,9 +115,14 @@ def verify_category_selection(client):
         report("identity_preview_failed", http_status=preview.status_code)
         raise RuntimeError("Identity category preview failed")
     entries = preview.json().get("entries", [])
-    matches = [item for item in entries if item.get("selection_id") == expected_id]
+    # Select the exact publisher file title, then submit the opaque identity
+    # returned by the real extractor. Do not assume its URL representation.
+    matches = [item for item in entries if item.get("title") == SELECTED_TITLE
+               and isinstance(item.get("selection_id"), str)
+               and re.fullmatch(r"[a-f0-9]{64}", item["selection_id"])]
     if len(matches) != 1:
-        report("identity_not_found", match_count=len(matches))
+        report("identity_not_found", match_count=len(matches),
+               entry_count=len(entries), has_more=bool(preview.json().get("has_more")))
         raise RuntimeError("The reviewed public-domain fixture was not uniquely selectable")
     job, identifier = submit_and_wait(client, SELECTED_CATEGORY, {
         "gallery_item_ids": [matches[0]["selection_id"]],
