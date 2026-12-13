@@ -32,10 +32,10 @@ from app.adapters.process_env import downloader_environment
 from app.completion import load_completed_files
 from app.config import Settings
 from app.background_services import BackgroundServices, ENGINES as BACKGROUND_SERVICES
-from app.schemas import BackgroundServiceSettingsOut
+from app.schemas import BackgroundServiceSettingsOut, CookieRemedyIn, CookieRemedyOut
 from app.cookies import (
     store_cookie_file, provided_cookie_dir, provided_hostname, validate_provided_cookie_export,
-    require_real_cookie_directory, current_cookie_auth_fingerprint,
+    require_real_cookie_directory, current_cookie_auth_fingerprint, cookie_source_path, provided_cookie_for_url,
 )
 from app.version import product_version
 from app.discovery import PreviewError, inspect_ytdlp
@@ -45,7 +45,7 @@ from app.options_catalog import get_catalog
 from app.engine_registry import ENGINE_SETTING_KEYS
 from app.engine_gate import disabled_engines, engine_permitted, set_engine_enabled
 from app.db import CookieAuthRejection, DeliverySetting, EngineSetting, EngineRule, Preset, Job, make_engine, make_session_factory, initialize_database, append_log, requeue_job, utcnow
-from app.job_states import JobStatus, TERMINAL_STATUSES, ACTIVE_STATUSES, transition_job
+from app.job_states import JobStatus, JobFailureReason, TERMINAL_STATUSES, ACTIVE_STATUSES, transition_job
 from app.delivery import DeliveryError, serialize_delivery, set_delivery_settings, encrypt_job_delivery, verify_delivery_destination
 from app.schemas import CookieUploadIn, CookieFileOut, CookieUploadedOut, CookieDeletedOut, DeliverySettingsIn, DeliverySettingsOut, DeliveryTestOut, EngineStatusOut, EngineOptionsOut, EngineSettingsIn, EngineSettingsOut, EngineRuleInput, EngineRuleOrderInput, PresetInput, JobBatchCreate, JobCreate, JobBatchOut, JobOut, MediaPreviewIn, TorrentManifestIn, MediaPreviewOut, TorrentManifestOut, DirectMetadataIn, DirectMetadataOut
 from app.security import SourceResolutionError, UnsafeUrlError, preflight_source_dns, validate_target_url, supported_url_schemes
@@ -113,6 +113,8 @@ def create_app(settings: Settings | None = None, start_worker: bool = True) -> F
         # echo malformed credentials (including arbitrary nested input).
         if request.url.path.startswith("/api/v1/provided-cookies/"):
             return JSONResponse(status_code=422, content={"detail": "Invalid cookie export or hostname"})
+        if request.url.path == "/api/v1/cookie-remedy":
+            return JSONResponse(status_code=422, content={"detail": "Invalid cookie remedy request"})
         if request.url.path.startswith("/api/v1/cookies/"):
             return JSONResponse(status_code=422, content={"detail": "Invalid cookie file upload"})
         return await request_validation_exception_handler(request, exc)
@@ -186,6 +188,59 @@ def create_app(settings: Settings | None = None, start_worker: bool = True) -> F
             detail, code = str(exc), exc.reason_code
         # Same HTTP 422 and exact detail string as before; only the code is new.
         return JSONResponse(status_code=422, content={"detail": detail, "reason_code": code})
+
+
+    @app.post("/api/v1/cookie-remedy", response_model=CookieRemedyOut, tags=["jobs"])
+    def cookie_remedy(payload: CookieRemedyIn, _: bool = Depends(authenticate),
+                      session: Session = Depends(db_session)):
+        """Conservative, read-only remedy from a previous exact-link failure.
+
+        No extractor, source request, DNS lookup, or cookie plaintext is needed.
+        A different link, a later attempt, or unknown credentials cannot prove
+        the current source needs a user action.
+        """
+        try:
+            url = validate_target_url(payload.url, "yt-dlp", config.allow_private_targets)
+            engine = _resolve_job_engine(url, payload.engine, session, None)
+            if engine == "n-m3u8dl-re" and not is_manifest_url(url):
+                return {"required": False}
+            if "cookies_file" not in ENGINE_SETTING_KEYS.get(engine, ()):
+                return {"required": False}
+            if payload.cookies_file is not None:
+                prefix = "nc-" + hashlib.sha256(payload.owner_id.encode("utf-8")).hexdigest()[:24] + "-"
+                name = payload.cookies_file
+                if not name.startswith(prefix) or not re.fullmatch(r"[a-zA-Z0-9][a-zA-Z0-9._-]{0,95}", name[len(prefix):]) or ".." in name:
+                    raise ValueError("Invalid owner selection")
+                visible = name[len(prefix):]
+                if not visible.endswith(".txt"):
+                    raise ValueError("Invalid owner selection")
+                host = (urlsplit(url).hostname or "").lower().rstrip(".")
+                domain = visible[:-4].lower()
+                if not (host == domain or host.endswith("." + domain)):
+                    raise ValueError("Invalid owner selection")
+        except (UnsafeUrlError, ValueError):
+            raise HTTPException(status_code=422, detail="Invalid cookie remedy request") from None
+        if not engine_permitted(session, engine):
+            return {"required": False}
+        latest = session.scalars(select(Job).where(
+            Job.owner_id == payload.owner_id, Job.url == url,
+        ).order_by(Job.updated_at.desc(), Job.created_at.desc(), Job.id.desc()).limit(1)).first()
+        if (latest is None or latest.engine != engine or latest.status != JobStatus.FAILED
+                or latest.failure_reason != JobFailureReason.COOKIE_AUTH_REQUIRED):
+            return {"required": False}
+        try:
+            if payload.cookies_file is not None:
+                # A replacement generation must be allowed to try; only a
+                # current, explicitly rejected generation warrants the hint.
+                path = cookie_source_path(config.data_dir / "cookies", payload.cookies_file)
+                fingerprint = current_cookie_auth_fingerprint(path)
+                return {"required": fingerprint is not None and session.get(
+                    CookieAuthRejection, (payload.cookies_file, fingerprint)) is not None}
+            # Instance provisioning is deliberately indistinguishable from
+            # any other reason not to show a hint.
+            return {"required": provided_cookie_for_url(config.data_dir, url) is None}
+        except (ValueError, OSError):
+            return {"required": False}
 
 
     @app.post("/api/v1/direct-metadata", response_model=DirectMetadataOut, tags=["jobs"])
