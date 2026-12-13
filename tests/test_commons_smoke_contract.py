@@ -36,6 +36,10 @@ def test_commons_workflow_is_opt_in_and_has_fixed_source():
     assert '"max_entries": 1' in source
     assert 'selection_id' in source
     assert 'verify_remote_files(job, manifest)' in source
+    assert '"gallery_item_ids": [matches[0]["selection_id"]]' in source
+    assert 'category_identity_verified=True' in source
+    assert 'SELECTED_SHA1' in source
+    assert 'test/commons-identity-selection-live' in workflow
     assert "workflow_dispatch:" in workflow
     assert "types: [opened, synchronize]" in workflow
     assert "github.event.pull_request.head.repo.full_name == github.repository" in workflow
