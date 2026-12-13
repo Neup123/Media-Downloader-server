@@ -167,7 +167,7 @@ async def run_cobalt_tunnel(*, url: str, base_url: str, workdir: Path,
                     raise asyncio.CancelledError
                 # The worker owns an isolated per-job work directory. Do not
                 # publish a partial artifact or overwrite an existing output.
-                partial.link(destination)
+                destination.hardlink_to(partial)
                 return [destination]
     except httpx.HTTPError:
         # Never retain the exception's URL, which may contain tunnel tokens.
