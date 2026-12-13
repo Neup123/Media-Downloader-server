@@ -55,6 +55,23 @@ used. Explicit unauthenticated gallery selections and non-authentication
 errors do not get this cookie guidance. The message does not establish that
 a stored cookie expired, and it does not change or revoke any stored file.
 
+### Test saved site cookies
+
+Select a saved site in Nextcloud's Advanced settings and submit a protected
+HTTPS media link for that site. Core first checks whether the selected link
+requires authentication, then performs a bounded yt-dlp metadata check with
+the selected encrypted cookie generation. A public link cannot prove cookie
+validity. **Valid** means the tested link worked, not that every link on the
+site will work. An inconclusive result does not certify the cookie. A typed
+authentication rejection takes precedence over earlier positive evidence
+for that upload. Replacing the file resets the evidence; a test in flight
+cannot certify the replacement.
+
+Only use links and account access for which you have permission. The API
+returns a result category, not private preview metadata or cookie values.
+Synthetic fixtures exercise the result and generation boundary without a
+real provider account; they do not prove external account access.
+
 ## When the service looks healthy but downloads do not move
 
 The HTTP `/healthz` endpoint checks process liveness only. A queue can still be unhealthy if the database, scheduler or transfer engine cannot work. Once deployed, the separately proposed `/readyz` endpoint checks database and scheduler readiness, not remote sites, host egress, or final WebDAV delivery.
