@@ -26,5 +26,6 @@ jobs:
         run: |
           docker run --rm --network none --cap-drop ALL --security-opt no-new-privileges:true \
             --read-only --tmpfs /tmp:rw,size=128m,mode=1777 \
+            --tmpfs /data:rw,size=128m,uid=10001,gid=10001,mode=0700 \
             --mount "type=bind,src=$PWD/scripts/smoke_telegram_gateway.py,dst=/tmp/smoke.py,readonly" \
             --entrypoint python downloader-telegram-candidate:test -B -c "exec(open('/tmp/smoke.py').read())"
