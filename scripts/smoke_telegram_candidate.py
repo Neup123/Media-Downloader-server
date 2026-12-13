@@ -22,7 +22,19 @@ def fixture_session(address: str, port: int = 443, dc: int = 2) -> str:
 
 async def main():
     assert version("telethon") == "1.45.0"
-    assert {path.name for path in Path("/sys/class/net").iterdir()} == {"lo"}, "Network isolation required"
+    # /sys/class/net may reflect the inherited sysfs mount rather than the
+    # new network namespace. /proc/net/dev is resolved for this process.
+    interfaces = {
+        line.split(":", 1)[0].strip()
+        for line in Path("/proc/net/dev").read_text().splitlines()[2:]
+        if ":" in line
+    }
+    assert interfaces == {"lo"}, "Network isolation required"
+    assert not any(
+        row.split()[1] == "00000000"
+        for row in Path("/proc/net/route").read_text().splitlines()[1:]
+        if row.split()
+    ), "Unexpected default route"
     fixture = TelegramIdentity(1, "0" * 32, fixture_session("149.154.167.51"))
     fixture.validate()
     client = _make_client(fixture)
