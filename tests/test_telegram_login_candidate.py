@@ -79,6 +79,8 @@ class Provider:
 
             async def disconnect(self):
                 self.disconnected = True
+                if provider.failure == "disconnect" and self.authorized:
+                    raise RuntimeError("private-provider-diagnostic")
 
         client = Client()
         self.clients.append(client)
@@ -230,3 +232,20 @@ def test_rejected_new_account_is_not_saved(fixture):
 
     asyncio.run(exercise())
     assert all(client.disconnected for client in provider.clients)
+
+
+def test_committed_connection_remains_connected_after_teardown_error(fixture, caplog):
+    coordinator, factory, provider, now, key = fixture
+
+    async def exercise():
+        await coordinator.start("alice", 1, API_HASH, PHONE)
+        provider.failure = "disconnect"
+        assert await coordinator.complete("alice", code=CODE) == LoginPhase.CONNECTED
+        with factory() as session:
+            assert select_identity(session, "alice", key).session_string == "1authorized"
+        with pytest.raises(LoginError, match="No current"):
+            await coordinator.complete("alice", code=CODE)
+
+    asyncio.run(exercise())
+    assert "telegram_candidate_committed_disconnect_failed" in caplog.text
+    assert "private-provider-diagnostic" not in caplog.text
