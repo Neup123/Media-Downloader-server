@@ -13,12 +13,12 @@ from sqlalchemy.exc import SQLAlchemyError
 from app.adapters.aria2 import Aria2Rpc
 from app.adapters.gallery_dl import run_gallery_dl
 from app.adapters.generic import run_generic
-from app.adapters.you_get import run_you_get
+from app.adapters.you_get import effective_settings as you_get_settings, permits_youtube_fallback, run_you_get
 from app.adapters.svtplay import run_svtplay
 from app.adapters.get_sauce import run_get_sauce
 from app.adapters.yt_dlp import run_ytdlp
 from app.adapters.cobalt_tunnel import eligible_single_post, run_cobalt_tunnel
-from app.engine_failures import EngineFailure, EngineFailureKind
+from app.engine_failures import EngineFailure, EngineFailureKind, YouGetFallbackFailure
 from app.adapters.streamlink import run_streamlink
 from app.adapters.raw_manifest import run_manifest
 from app.adapters.bbdown import run_bbdown
@@ -241,6 +241,60 @@ class JobWorker:
                     )
                     self._last_scheduler_warning = now
                 await asyncio.sleep(1.0)
+
+    def _reserve_youtube_fallback(self, job_id: str) -> bool:
+        """Transfer this job's existing slot, honoring target admission."""
+        if self._active_engines.get(job_id) != "you-get":
+            return False
+        limit = self.settings.max_concurrent_per_engine.get("yt-dlp", 1)
+        if sum(name == "yt-dlp" for name in self._active_engines.values()) >= limit:
+            return False
+        with self.session_factory() as session:
+            if not engine_permitted(session, "yt-dlp"):
+                return False
+            row = session.get(EngineSetting, "yt-dlp")
+            configured = {**ENGINE_DEFAULTS["yt-dlp"], **(row.settings or {})} if row else ENGINE_DEFAULTS["yt-dlp"]
+            if configured != ENGINE_DEFAULTS["yt-dlp"]:
+                return False
+        if shutil.which("yt-dlp") is None:
+            return False
+        self._active_engines[job_id] = "yt-dlp"
+        return True
+
+    async def _youtube_fallback(self, *, primary, job_id, url, workdir,
+                                global_settings, overrides, cookie_dir,
+                                on_progress, on_log, is_cancelled):
+        if await is_cancelled():
+            raise asyncio.CancelledError
+        if not self.settings.you_get_fallback_candidate:
+            raise primary
+        if not permits_youtube_fallback(url, global_settings, overrides, primary):
+            raise primary
+        if not self._reserve_youtube_fallback(job_id):
+            await on_log("yt-dlp fallback not admitted: policy, capacity, executable or settings")
+            raise primary
+        # The canonical worker publishes attribution and completion; never
+        # mix partial primary output with a verified secondary result.
+        shutil.rmtree(workdir)
+        workdir.mkdir(parents=True, exist_ok=True)
+        await on_log("you-get reported unsupported YouTube video format; trying yt-dlp")
+        selected_cookie = you_get_settings(global_settings, overrides)["cookies_file"]
+        fallback_overrides = {"cookies_file": selected_cookie} if selected_cookie else {}
+        try:
+            return await run_ytdlp(
+                executable="yt-dlp", url=url, workdir=workdir,
+                global_settings={}, overrides=fallback_overrides, cookie_dir=cookie_dir,
+                encryption_key=self.settings.encryption_key, on_progress=on_progress,
+                on_log=on_log, is_cancelled=is_cancelled,
+            )
+        except asyncio.CancelledError:
+            raise
+        except EngineFailure as secondary:
+            raise YouGetFallbackFailure(secondary.kind) from None
+        except TimeoutError:
+            raise YouGetFallbackFailure(EngineFailureKind.TIMEOUT) from None
+        except Exception:
+            raise YouGetFallbackFailure(EngineFailureKind.UNKNOWN) from None
 
     async def _cobalt_fallback(self, *, primary, job_id, url, workdir,
                                global_settings, overrides, on_progress, on_log,
@@ -466,13 +520,21 @@ class JobWorker:
                         allow_private_targets=self.settings.allow_private_targets,
                     )
                 elif engine == "you-get":
-                    files = await run_you_get(
-                        executable="you-get", url=url, workdir=workdir,
-                        global_settings=global_settings, overrides=overrides,
-                        cookie_dir=cookie_dir,
-                        encryption_key=self.settings.encryption_key,
-                        on_progress=on_progress, on_log=on_log, is_cancelled=is_cancelled,
-                    )
+                    try:
+                        files = await run_you_get(
+                            executable="you-get", url=url, workdir=workdir,
+                            global_settings=global_settings, overrides=overrides,
+                            cookie_dir=cookie_dir, encryption_key=self.settings.encryption_key,
+                            on_progress=on_progress, on_log=on_log, is_cancelled=is_cancelled,
+                        )
+                    except EngineFailure as primary:
+                        files = await self._youtube_fallback(
+                            primary=primary, job_id=job_id, url=url, workdir=workdir,
+                            global_settings=global_settings, overrides=overrides,
+                            cookie_dir=cookie_dir, on_progress=on_progress, on_log=on_log,
+                            is_cancelled=is_cancelled,
+                        )
+                        output_engine = "yt-dlp"
                 elif engine == "get-sauce":
                     files = await run_get_sauce(
                         executable="get-sauce", url=url, workdir=workdir,
