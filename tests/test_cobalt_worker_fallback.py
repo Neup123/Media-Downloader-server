@@ -196,3 +196,28 @@ def test_additive_producer_migration_preserves_existing_job(settings):
         assert result["engine"] == "yt-dlp" and result["output_engine"] is None
     finally:
         db.dispose()
+
+
+def test_single_post_carousel_commits_all_artifacts(settings, monkeypatch):
+    db, sessions, worker, job_id = prepare(settings, url="https://www.instagram.com/p/ABC_123/")
+    acquire, release, cobalt, delivered = doubles(monkeypatch, worker)
+    async def carousel(**kwargs):
+        paths = [kwargs["workdir"] / "instagram_item_01.jpg",
+                 kwargs["workdir"] / "instagram_item_02.mp4"]
+        for path in paths:
+            path.write_bytes(b"fixture")
+        return paths
+    cobalt.side_effect = carousel
+    try:
+        asyncio.run(worker._execute(job_id))
+        acquire.assert_awaited_once_with("cobalt", job_id)
+        release.assert_awaited_once_with("cobalt", job_id)
+        result = get_job(sessions, job_id)
+        assert result["status"] == "completed", result["error"]
+        assert result["output_engine"] == "cobalt"
+        workdir = settings.data_dir / "jobs" / job_id
+        expected = [workdir / "instagram_item_01.jpg", workdir / "instagram_item_02.mp4"]
+        assert load_completed_files(workdir) == expected
+        assert delivered.await_args.args[0] == expected
+    finally:
+        db.dispose()
