@@ -1,0 +1,251 @@
+"""Synthetic owner-scoped login contract; never contacts Telegram."""
+import asyncio
+from types import SimpleNamespace as NS
+
+import pytest
+
+from app.db import initialize_database, make_engine, make_session_factory
+from app.telegram_identity import has_own_identity, select_identity
+from app.telegram_login_candidate import LoginError, LoginPhase, TelegramLoginCoordinator
+
+API_HASH = "0" * 32
+PHONE = "+10000000000"
+CODE = "00000"
+
+
+class PasswordRequired(Exception):
+    pass
+
+
+class Provider:
+    def __init__(self):
+        self.clients = []
+        self.calls = []
+        self.require_password = False
+        self.failure = None
+
+    def new(self, api_id, api_hash):
+        assert api_id == 1 and api_hash == API_HASH
+        return self.client("fresh")
+
+    def resume(self, identity):
+        assert identity.api_id == 1 and identity.api_hash == API_HASH
+        return self.client(identity.session_string)
+
+    def client(self, stage):
+        provider = self
+        class Client:
+            def __init__(self):
+                self.stage = stage
+                self.session = NS(save=lambda: self.stage)
+                self.authorized = False
+                self.disconnected = False
+                self.logged_out = False
+
+            async def connect(self):
+                provider.calls.append("connect")
+
+            async def is_user_authorized(self):
+                return self.authorized
+
+            async def send_code_request(self, phone):
+                assert phone == PHONE and self.stage == "fresh"
+                provider.calls.append("challenge")
+                self.stage = "1pending"
+                return NS(phone_code_hash="synthetic-hash")
+
+            async def sign_in(self, **kwargs):
+                if self.stage == "1pending":
+                    assert kwargs == {"phone": PHONE, "code": CODE,
+                                      "phone_code_hash": "synthetic-hash"}
+                    provider.calls.append("code")
+                    if provider.failure == "code":
+                        raise RuntimeError("private-provider-diagnostic")
+                    if provider.require_password:
+                        self.stage = "1password"
+                        raise PasswordRequired("private-provider-diagnostic")
+                else:
+                    assert self.stage == "1password" and kwargs == {"password": "fixture-password"}
+                    provider.calls.append("password")
+                self.authorized = True
+                self.stage = "1authorized"
+
+            async def get_me(self):
+                return NS(bot=provider.failure == "bot")
+
+            async def log_out(self):
+                self.logged_out = True
+                self.authorized = False
+
+            async def disconnect(self):
+                self.disconnected = True
+                if provider.failure == "disconnect" and self.authorized:
+                    raise RuntimeError("private-provider-diagnostic")
+
+        client = Client()
+        self.clients.append(client)
+        return client
+
+
+@pytest.fixture
+def fixture(settings):
+    engine = make_engine(settings.database_url)
+    initialize_database(engine)
+    factory = make_session_factory(engine)
+    provider = Provider()
+    now = [1000.0]
+    coordinator = TelegramLoginCoordinator(
+        factory, settings.encryption_key, new_client=provider.new,
+        resume_client=provider.resume, needs_password=lambda e: isinstance(e, PasswordRequired),
+        clock=lambda: now[0],
+    )
+    try:
+        yield coordinator, factory, provider, now, settings.encryption_key
+    finally:
+        asyncio.run(coordinator.close())
+        engine.dispose()
+
+
+def test_explicit_code_login_and_owner_isolation(fixture):
+    coordinator, factory, provider, now, key = fixture
+
+    async def exercise():
+        assert await coordinator.start("alice", 1, API_HASH, PHONE) == LoginPhase.CODE
+        with pytest.raises(LoginError, match="already pending"):
+            await coordinator.start("alice", 1, API_HASH, PHONE)
+        for other in ("bob", None):
+            with pytest.raises(LoginError, match="No current"):
+                await coordinator.complete(other, code=CODE)
+        with factory() as session:
+            assert not has_own_identity(session, "alice")
+        assert await coordinator.complete("alice", code=CODE) == LoginPhase.CONNECTED
+        with pytest.raises(LoginError, match="No current"):
+            await coordinator.complete("alice", code=CODE)
+        with pytest.raises(LoginError, match="temporarily limited"):
+            await coordinator.start("alice", 1, API_HASH, PHONE)
+        with factory() as session:
+            identity = select_identity(session, "alice", key)
+            assert identity.session_string == "1authorized"
+            assert select_identity(session, "bob", key) is None
+            assert select_identity(session, None, key) is None
+
+    asyncio.run(exercise())
+    assert provider.calls == ["connect", "challenge", "connect", "code"]
+    assert all(client.disconnected for client in provider.clients)
+
+
+def test_second_factor_and_shared_instance_scope(fixture):
+    coordinator, factory, provider, now, key = fixture
+    provider.require_password = True
+
+    async def exercise():
+        assert await coordinator.start(None, 1, API_HASH, PHONE) == LoginPhase.CODE
+        assert await coordinator.complete(None, code=CODE) == LoginPhase.PASSWORD
+        with factory() as session:
+            assert not has_own_identity(session, None)
+        with pytest.raises(LoginError, match="second-factor"):
+            await coordinator.complete(None, code=CODE)
+        with pytest.raises(LoginError, match="No current"):
+            await coordinator.complete("admin:instance", password="fixture-password")
+        assert await coordinator.complete(None, password="fixture-password") == LoginPhase.CONNECTED
+        with factory() as session:
+            assert has_own_identity(session, None)
+            assert not has_own_identity(session, "alice")
+            assert select_identity(session, "alice", key).session_string == "1authorized"
+
+    asyncio.run(exercise())
+    assert provider.calls == ["connect", "challenge", "connect", "code", "connect", "password"]
+    assert all(client.disconnected for client in provider.clients)
+
+
+def test_expiry_cancel_and_no_implicit_retry(fixture):
+    coordinator, factory, provider, now, key = fixture
+
+    async def exercise():
+        await coordinator.start("alice", 1, API_HASH, PHONE)
+        await coordinator.cancel("bob")
+        now[0] += 301
+        with pytest.raises(LoginError, match="No current"):
+            await coordinator.complete("alice", code=CODE)
+        assert provider.calls == ["connect", "challenge"]
+        await coordinator.start("alice", 1, API_HASH, PHONE)
+        await coordinator.cancel("alice")
+        with pytest.raises(LoginError, match="No current"):
+            await coordinator.complete("alice", code=CODE)
+        with pytest.raises(LoginError, match="temporarily limited"):
+            await coordinator.start("alice", 1, API_HASH, PHONE)
+        now[0] += 61
+        await coordinator.start("alice", 1, API_HASH, PHONE)
+        provider.failure = "code"
+        with pytest.raises(LoginError, match="start again") as error:
+            await coordinator.complete("alice", code=CODE)
+        assert "private-provider-diagnostic" not in str(error.value)
+        with pytest.raises(LoginError, match="No current"):
+            await coordinator.complete("alice", code=CODE)
+        with factory() as session:
+            assert not has_own_identity(session, "alice")
+
+    asyncio.run(exercise())
+    assert provider.calls.count("challenge") == 3
+    assert provider.calls.count("code") == 1
+    assert all(client.disconnected for client in provider.clients)
+
+
+def test_storage_failure_revokes_only_new_session(fixture, monkeypatch):
+    coordinator, factory, provider, now, key = fixture
+    from app.adapters.telegram_candidate import TelegramIdentity
+    from app.telegram_identity import store_identity
+    old = TelegramIdentity(1, API_HASH, "1old")
+    with factory() as session:
+        store_identity(session, "alice", old, key)
+        session.commit()
+
+    def failure(*args):
+        raise RuntimeError("private-provider-diagnostic")
+
+    monkeypatch.setattr("app.telegram_login_candidate.store_identity", failure)
+
+    async def exercise():
+        await coordinator.start("alice", 1, API_HASH, PHONE)
+        with pytest.raises(LoginError, match="save the connection securely") as error:
+            await coordinator.complete("alice", code=CODE)
+        assert "private-provider-diagnostic" not in str(error.value)
+        assert provider.clients[-1].logged_out
+        with factory() as session:
+            assert select_identity(session, "alice", key) == old
+
+    asyncio.run(exercise())
+    assert all(client.disconnected for client in provider.clients)
+
+
+def test_rejected_new_account_is_not_saved(fixture):
+    coordinator, factory, provider, now, key = fixture
+    provider.failure = "bot"
+
+    async def exercise():
+        await coordinator.start("alice", 1, API_HASH, PHONE)
+        with pytest.raises(LoginError, match="personal Telegram account"):
+            await coordinator.complete("alice", code=CODE)
+        assert provider.clients[-1].logged_out
+        with factory() as session:
+            assert not has_own_identity(session, "alice")
+
+    asyncio.run(exercise())
+    assert all(client.disconnected for client in provider.clients)
+
+
+def test_committed_connection_remains_connected_after_teardown_error(fixture, caplog):
+    coordinator, factory, provider, now, key = fixture
+
+    async def exercise():
+        await coordinator.start("alice", 1, API_HASH, PHONE)
+        provider.failure = "disconnect"
+        assert await coordinator.complete("alice", code=CODE) == LoginPhase.CONNECTED
+        with factory() as session:
+            assert select_identity(session, "alice", key).session_string == "1authorized"
+        with pytest.raises(LoginError, match="No current"):
+            await coordinator.complete("alice", code=CODE)
+
+    asyncio.run(exercise())
+    assert "telegram_candidate_committed_disconnect_failed" in caplog.text
+    assert "private-provider-diagnostic" not in caplog.text
