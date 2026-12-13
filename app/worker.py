@@ -266,6 +266,8 @@ class JobWorker:
                                 on_progress, on_log, is_cancelled):
         if await is_cancelled():
             raise asyncio.CancelledError
+        if not self.settings.you_get_fallback_candidate:
+            raise primary
         if not permits_youtube_fallback(url, global_settings, overrides, primary):
             raise primary
         if not self._reserve_youtube_fallback(job_id):
