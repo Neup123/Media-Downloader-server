@@ -137,3 +137,28 @@ def test_explicit_cookie_test_needs_protected_source_and_current_generation(clie
     monkeypatch.setattr("app.main.inspect_ytdlp", probe)
     assert client.post(route + "/test", headers=auth_headers, json=payload).json() == {"result": "inconclusive"}
     assert client.get("/api/v1/cookies", headers=auth_headers).json()[0]["authentication_status"] == "expired_or_invalid"
+
+
+def test_cookie_test_cannot_certify_replacement_during_probe(client, settings, auth_headers, monkeypatch):
+    from app.cookies import store_cookie_file
+
+    filename = name("alice")
+    route = "/api/v1/cookies/" + filename
+    upload(client, auth_headers, route)
+    monkeypatch.setattr("app.main.preflight_source_dns", lambda url: None)
+    replacement = CONTENT.replace(b"fixture", b"replacement")
+
+    async def probe(url, *, max_entries, offset, timeout_seconds, cookie_file=None):
+        if cookie_file is None:
+            raise PreviewError("fixture", "cookie_auth_required")
+        assert cookie_file.read_bytes() == CONTENT
+        store_cookie_file(settings.data_dir / "cookies", filename, replacement, settings.encryption_key)
+        return summarize_metadata({"title": "fixture", "formats": []}, 1, 0)
+
+    monkeypatch.setattr("app.main.inspect_ytdlp", probe)
+    payload = {"owner_id": "alice", "url": SOURCE}
+    response = client.post(route + "/test", headers=auth_headers, json=payload)
+    assert response.status_code == 200
+    assert response.json() == {"result": "inconclusive"}
+    assert "authentication_status" not in client.get("/api/v1/cookies", headers=auth_headers).json()[0]
+    assert not list(settings.data_dir.glob(".downloader-cookie-preview-*"))
