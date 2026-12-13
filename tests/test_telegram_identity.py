@@ -89,3 +89,18 @@ def test_failed_replacement_preserves_existing_connection(database):
         assert select_identity(session, "alice", key) == ALICE
         store_identity(session, "alice", BOB, key)
         assert select_identity(session, "alice", key) == BOB
+
+
+def test_admin_named_owner_never_aliases_instance_scope_and_rollback(database):
+    engine, key = database
+    with Session(engine) as session:
+        store_identity(session, None, ADMIN, key)
+        store_identity(session, "admin:instance", ALICE, key)
+        session.commit()
+        assert select_identity(session, "admin:instance", key) == ALICE
+        assert select_identity(session, None, key) == ADMIN
+        remove_identity(session, "admin:instance")
+        assert select_identity(session, "admin:instance", key) == ADMIN
+        session.rollback()
+        assert select_identity(session, "admin:instance", key) == ALICE
+        assert select_identity(session, None, key) == ADMIN
