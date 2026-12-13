@@ -1,0 +1,44 @@
+name: Public clear manifest acceptance (guarded)
+
+on:
+  pull_request:
+    branches: [main]
+    paths:
+      - ".github/workflows/public-clear-manifest.yml"
+      - "scripts/smoke_public_clear_manifest.py"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  public-clear-manifests:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - name: Create disposable credentials and build guarded namespace
+        shell: bash
+        run: |
+          set -euo pipefail
+          python3 - <<'PY'
+          import secrets
+          token = secrets.token_urlsafe(48)
+          print("::add-mask::" + token)
+          with open(".env.public-manifest", "w", encoding="utf-8") as output:
+              output.write("APP_API_TOKEN=" + token + "\n")
+          PY
+          docker compose --env-file .env.public-manifest -f compose.egress.yaml up -d --build --wait
+      - name: Verify namespace and actual public HLS and DASH adapter
+        shell: bash
+        run: |
+          set -euo pipefail
+          compose=(docker compose --env-file .env.public-manifest -f compose.egress.yaml)
+          python3 scripts/guarded_host_acceptance.py --env-file .env.public-manifest --compose-file compose.egress.yaml
+          "${compose[@]}" exec -T downloader-server python - < scripts/smoke_public_clear_manifest.py
+      - name: Remove disposable containers, volume and credentials
+        if: always()
+        shell: bash
+        run: |
+          docker compose --env-file .env.public-manifest -f compose.egress.yaml down --volumes --remove-orphans || true
+          rm -f .env.public-manifest
