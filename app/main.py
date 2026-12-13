@@ -31,6 +31,8 @@ from app.adapters.raw_manifest import is_manifest_url, effective_settings as man
 from app.adapters.process_env import downloader_environment
 from app.completion import load_completed_files
 from app.config import Settings
+from app.background_services import BackgroundServices, ENGINES as BACKGROUND_SERVICES
+from app.schemas import BackgroundServiceSettingsOut
 from app.cookies import (
     store_cookie_file, provided_cookie_dir, provided_hostname, validate_provided_cookie_export,
     require_real_cookie_directory, current_cookie_auth_fingerprint,
@@ -64,6 +66,10 @@ def create_app(settings: Settings | None = None, start_worker: bool = True) -> F
     initialize_database(engine)
     session_factory = make_session_factory(engine)
     worker = JobWorker(session_factory, config) if start_worker else None
+    standalone_services = None if worker else BackgroundServices(session_factory, config)
+
+    def service_manager() -> BackgroundServices:
+        return worker.services if worker else standalone_services
 
     @asynccontextmanager
     async def lifespan(app: FastAPI):
@@ -76,6 +82,8 @@ def create_app(settings: Settings | None = None, start_worker: bool = True) -> F
         finally:
             if worker:
                 await worker.stop()
+            else:
+                await service_manager().close()
             engine.dispose()
 
     app = FastAPI(
@@ -284,6 +292,8 @@ def create_app(settings: Settings | None = None, start_worker: bool = True) -> F
     @app.put("/api/v1/engines/{engine_name}/policy", response_model=EnginePolicyOut, tags=["engines"])
     def update_engine_policy(engine_name: str, payload: EnginePolicyIn,
                              _: bool = Depends(authenticate), session: Session = Depends(db_session)):
+        if engine_name in BACKGROUND_SERVICES:
+            raise HTTPException(status_code=422, detail="Use engine settings.mode: off / always / on-demand")
         _require_engine(engine_name)
         return {"engine": engine_name, "enabled": set_engine_enabled(session, engine_name, payload.enabled)}
 
@@ -295,14 +305,23 @@ def create_app(settings: Settings | None = None, start_worker: bool = True) -> F
             result["capabilities"] = ["origin-scoped-cookies-v1"]
         return result
 
-    @app.get("/api/v1/engines/{engine_name}/settings", response_model=EngineSettingsOut, tags=["engines"])
-    def get_engine_settings(engine_name: str, _: bool = Depends(authenticate), session: Session = Depends(db_session)):
+    @app.get("/api/v1/engines/{engine_name}/settings", response_model=EngineSettingsOut | BackgroundServiceSettingsOut, tags=["engines"])
+    async def get_engine_settings(engine_name: str, _: bool = Depends(authenticate), session: Session = Depends(db_session)):
+        if engine_name in BACKGROUND_SERVICES:
+            return service_manager().settings_view(engine_name)
         _require_engine(engine_name)
         row = session.get(EngineSetting, engine_name)
         return {"engine": engine_name, "settings": {**ENGINE_DEFAULTS[engine_name], **(row.settings if row else {})}}
 
-    @app.put("/api/v1/engines/{engine_name}/settings", response_model=EngineSettingsOut, tags=["engines"])
-    def update_engine_settings(engine_name: str, payload: EngineSettingsIn, _: bool = Depends(authenticate), session: Session = Depends(db_session)):
+    @app.put("/api/v1/engines/{engine_name}/settings", response_model=EngineSettingsOut | BackgroundServiceSettingsOut, tags=["engines"])
+    async def update_engine_settings(engine_name: str, payload: EngineSettingsIn, _: bool = Depends(authenticate), session: Session = Depends(db_session)):
+        if engine_name in BACKGROUND_SERVICES:
+            try:
+                return await service_manager().save_mode(engine_name, payload.settings)
+            except ValueError as exc:
+                raise HTTPException(status_code=422, detail=str(exc)) from exc
+            except RuntimeError as exc:
+                raise HTTPException(status_code=503, detail="Background service settings could not be applied") from exc
         _require_engine(engine_name)
         try:
             normalized = validate_engine_settings(engine_name, payload.settings)

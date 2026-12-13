@@ -312,24 +312,72 @@ class BackgroundServices:
                 service.logs.clear()
             service.idle = None
 
-    async def apply(self, name):
+    async def _apply_locked(self, name):
         service = self.services[name]
-        async with service.lock:
-            mode = self.mode(name)
-            if mode == "on-demand" and service.applied_mode == mode:
-                # An unchanged autosave must preserve the existing idle grace.
-                return
-            if service.idle:
-                service.idle.cancel()
-                service.idle = None
-            service.applied_mode = mode
-            if mode == "always":
-                await self._start(name)
-            elif mode == "off" or not service.users:
-                await self._stop(name)
-                service.logs.clear()
-                if mode == "off":
-                    service.users.clear()
+        mode = self.mode(name)
+        if mode == ServiceMode.ON_DEMAND and service.applied_mode == mode:
+            # An unchanged autosave must preserve the existing idle grace.
+            return
+        if service.idle:
+            service.idle.cancel()
+            service.idle = None
+        service.applied_mode = mode
+        if mode == ServiceMode.ALWAYS:
+            await self._start(name)
+        elif mode == ServiceMode.OFF or not service.users:
+            await self._stop(name)
+            service.logs.clear()
+            if mode == ServiceMode.OFF:
+                service.users.clear()
+
+    async def apply(self, name):
+        async with self.services[name].lock:
+            await self._apply_locked(name)
+
+    def settings_view(self, name):
+        return {"engine": name, "settings": {"mode": self.mode(name)}, **self.status(name)}
+
+    async def save_mode(self, name, values):
+        """One serialized administrative writer; a failed boot retains its mode."""
+        if (not isinstance(values, dict) or set(values) != {"mode"}
+                or not isinstance(values["mode"], str) or values["mode"] not in MODES):
+            raise ValueError("Service settings require mode: off / always / on-demand")
+        async with self.services[name].lock:
+            if self.closed:
+                raise RuntimeError("Background service manager is shutting down")
+            with self.sessions() as session:
+                row = session.get(EngineSetting, name)
+                normalized = {"mode": str(ServiceMode(values["mode"]))}
+                if row is None:
+                    row = EngineSetting(engine=name, settings=normalized)
+                    session.add(row)
+                else:
+                    row.settings = normalized
+                    row.updated_at = utcnow()
+                session.commit()
+                session.refresh(row)
+                if row.settings != normalized:
+                    raise RuntimeError("Background service mode was not persisted")
+            try:
+                await self._apply_locked(name)
+            except RuntimeError:
+                # _start records a bounded, safe diagnostic. Do not silently
+                # turn a failed start into off or retry a paid/provider operation.
+                if self.services[name].error is None:
+                    raise
+            return self.settings_view(name)
+
+    async def maintain(self):
+        """Reconcile persisted Always-on mode separately from queue readiness."""
+        while not self.closed:
+            try:
+                await self.reconcile()
+            except asyncio.CancelledError:
+                raise
+            except Exception as exc:
+                logger.warning("Background service reconciliation failed: %s", type(exc).__name__)
+                await asyncio.sleep(5)
+            await asyncio.sleep(1)
 
     async def reconcile(self):
         # Captcha jobs retain their lease across worker invocations. Release

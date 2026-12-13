@@ -290,7 +290,7 @@ paths:
       - name: engine_name
         in: path
         required: true
-        schema: { type: string, enum: [yt-dlp, aria2c, gallery-dl, generic, you-get, svtplay-dl, get-sauce, streamlink, n-m3u8dl-re, bbdown] }
+        schema: { type: string, enum: [yt-dlp, aria2c, gallery-dl, generic, you-get, svtplay-dl, get-sauce, streamlink, n-m3u8dl-re, bbdown, pyload, cobalt] }
     get:
       operationId: getEngineSettings
       summary: Read global settings for one engine
@@ -301,11 +301,15 @@ paths:
           description: Engine settings
           content:
             application/json:
-              schema: { $ref: '#/components/schemas/EngineSettingsOut' }
+              schema:
+                anyOf:
+                  - { $ref: '#/components/schemas/EngineSettingsOut' }
+                  - { $ref: '#/components/schemas/BackgroundServiceSettingsOut' }
               example: {engine: yt-dlp, settings: {format: 'best[height<=720]/best'}}
     put:
       operationId: updateEngineSettings
-      summary: Update global settings for one engine
+      summary: Update global engine settings or background service mode
+      description: Background services accept exactly settings.mode (off, always, on-demand). They are not yet registered job engines.
       tags: [engines]
       requestBody:
         required: true
@@ -320,9 +324,13 @@ paths:
           description: Saved engine settings
           content:
             application/json:
-              schema: { $ref: '#/components/schemas/EngineSettingsOut' }
+              schema:
+                anyOf:
+                  - { $ref: '#/components/schemas/EngineSettingsOut' }
+                  - { $ref: '#/components/schemas/BackgroundServiceSettingsOut' }
               example: {engine: yt-dlp, settings: {format: 'best[height<=720]/best', write_subtitles: false}}
         '422': { description: Invalid setting }
+        '503': { description: Background service settings could not be applied }
   /cookies:
     get:
       operationId: listCookieFiles
@@ -1168,6 +1176,19 @@ components:
       properties:
         engine: { type: string, enum: [yt-dlp, aria2c, gallery-dl, generic, you-get, svtplay-dl, get-sauce, streamlink, n-m3u8dl-re, bbdown] }
         settings: { type: object, additionalProperties: true }
+    BackgroundServiceSettingsOut:
+      type: object
+      required: [engine, settings, state, service_error]
+      properties:
+        engine: { type: string, enum: [cobalt, pyload] }
+        settings:
+          type: object
+          additionalProperties: false
+          required: [mode]
+          properties:
+            mode: { type: string, enum: [off, always, on-demand] }
+        state: { type: string, enum: [stopped, starting, running, stopping] }
+        service_error: { type: [string, 'null'] }
     ProvidedCookieOut:
       type: object
       required: [hostname, stored]

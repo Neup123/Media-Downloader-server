@@ -29,8 +29,19 @@ an owner-provisioned API key. Only IPv4 loopback endpoints are accepted,
 matching the planned egress policy. Job progress uses transition_job and
 terminal jobs are not mutated by daemon phases.
 
-Remaining work: integrate the current engine admission and authenticated
-administration API, install reviewed/pinned daemons, connect worker leases
-and hoster/fallback adapters, add native settings, measure real idle RAM and
-verify actual downloads in the isolated rig. The historical captcha-waiting
-state is deliberately not introduced in this patch.
+## Authenticated control plane
+
+The existing engine settings GET/PUT routes accept pyload and cobalt as
+service identities, not job engines. PUT accepts only settings.mode, validates
+the enum, serializes saving and applying under the same service lock, and
+returns persisted mode, observed state, and a nullable fixed diagnostic.
+The previous boolean policy route cannot grant service permission. Missing or
+legacy invalid mode remains off. The queue's engine registry and allowed
+job overrides do not include either daemon yet. The worker's separate
+maintenance task reconciles persisted always-on services and is cancelled
+before worker shutdown; the same manager reaps children on exit.
+
+Remaining work: install reviewed/pinned daemons, connect engine admission,
+worker leases and hoster/fallback adapters, add native settings, measure real
+idle RAM and verify actual downloads in the isolated rig. The historical
+captcha-waiting state is deliberately not introduced in this patch.
