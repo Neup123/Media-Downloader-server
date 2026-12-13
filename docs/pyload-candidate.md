@@ -55,3 +55,14 @@ failure, through the pinned upstream API; Core does not add any job states or
 writers. The adapter reuses the existing BackgroundServices lease and
 completion manifest. Its pending/final numeric values mirror the pinned API
 contract, exercised by the isolated runtime, not Core's state enum.
+
+## Update review
+
+The existing weekly new-engine release review reads the actual hash-verified
+pyLoad candidate version from the installer module. The report distinguishes
+`candidate_only` from `production` and `not_integrated`; a stable newer
+artifact creates the existing deduplicated review issue, never automatic
+promotion. The same scope identifies the optional cobalt Docker target once
+present. A future stable production pyLoad pin takes precedence over an old
+local candidate. Missing or changed installer wiring fails closed rather than
+silently dropping the component from the watch.

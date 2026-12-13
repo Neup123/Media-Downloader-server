@@ -102,13 +102,25 @@ def select_github_stable_release(source_url: str, reader=fetch_json) -> str | No
     raise ValueError("GitHub release listing exceeds page bound")
 
 
-def check_engine(engine: str, requirements: str, dockerfile: str, reader=fetch_json) -> dict:
+def check_engine(engine: str, requirements: str, dockerfile: str, reader=fetch_json,
+                 *, candidate_pin: str | None = None) -> dict:
     kind, name, repo = SOURCES[engine]
     source_url = (f"https://pypi.org/pypi/{name}/json" if kind == "pypi"
                   else f"https://api.github.com/repos/{repo}/releases")
     current = integration_pin(requirements, dockerfile, SOURCES[engine])
+    scope = "production" if current is not None else "not_integrated"
+    if candidate_pin is not None:
+        if not VERSION_TEXT.fullmatch(candidate_pin):
+            raise ValueError("Invalid reviewed candidate version")
+        Version(candidate_pin)
+        # Production requirements take precedence over a separately retained
+        # prerelease. A declared optional Docker target is itself a candidate.
+        if current is None or (engine == "cobalt" and current == candidate_pin):
+            current = candidate_pin
+            scope = "candidate_only"
     result = {"engine": engine, "source": source_url, "upstream": f"https://github.com/{repo}",
-              "current": current, "candidate": None, "review_required": False}
+              "current": current, "integration_scope": scope,
+              "candidate": None, "review_required": False}
     if current is None:
         return {**result, "outcome": "not_integrated"}
     if kind == "pypi":
@@ -138,11 +150,12 @@ def check_engine(engine: str, requirements: str, dockerfile: str, reader=fetch_j
             "outcome": "new_stable_release" if update else "no_new_stable_release"}
 
 
-def plan(requirements: str, dockerfile: str, reader=fetch_json) -> list[dict]:
+def plan(requirements: str, dockerfile: str, reader=fetch_json, *, candidate_pins=None) -> list[dict]:
     results = []
     for engine in SOURCES:
         try:
-            results.append(check_engine(engine, requirements, dockerfile, reader))
+            results.append(check_engine(engine, requirements, dockerfile, reader,
+                                        candidate_pin=(candidate_pins or {}).get(engine)))
         except (OSError, ValueError, TypeError, KeyError, AttributeError):
             # Do not expose raw upstream response or treat failed discovery as up-to-date.
             results.append({"engine": engine, "outcome": "discovery_failed",
@@ -189,6 +202,7 @@ def record_reviews(rows: list[dict], run_url: str, gh=subprocess.check_output) -
             continue
         body = ("Refs #153. Stable upstream version discovered; not an approved update.\n\n"
                 f"Current pin: {row['current']}\nCandidate: {row['candidate']}\n"
+                f"Integration scope: {row.get('integration_scope', 'production')}\n"
                 f"Official upstream: {row['upstream']}\nMetadata: {row['source']}\nRun: {run_url}\n\n"
                 "Review license/activation and CLI/API compatibility before preparing a candidate PR. "
                 "Require engine-specific legal download and WebDAV integrity acceptance, then the existing "
@@ -198,13 +212,34 @@ def record_reviews(rows: list[dict], run_url: str, gh=subprocess.check_output) -
         recorded.add(key)
 
 
+def candidate_install_pins(root: Path, dockerfile: str) -> dict[str, str]:
+    """Read the actual build's reviewed pins, not a second version inventory."""
+    result = {}
+    candidate = root / "Dockerfile.pyload-candidate"
+    if candidate.is_file():
+        source = candidate.read_text(encoding="utf-8")
+        if "COPY scripts/fetch_pyload_candidate.py /tmp/fetch_pyload_candidate.py" not in source:
+            raise ValueError("pyLoad candidate installer changed; review its watch source")
+        # This is the exact hash-verified wheel/source install pin.
+        from scripts.fetch_pyload_candidate import VERSION
+        result["pyLoad"] = VERSION
+    if "FROM runtime AS cobalt-runtime" in dockerfile:
+        pin = integration_pin("", dockerfile, SOURCES["cobalt"])
+        if pin is None:
+            raise ValueError("Optional cobalt runtime lacks an exact install pin")
+        result["cobalt"] = pin
+    return result
+
+
 def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--report", type=Path, required=True)
     parser.add_argument("--record-reviews", action="store_true")
     parser.add_argument("--run-url", default="")
     args = parser.parse_args()
-    rows = plan(Path("requirements.txt").read_text(), Path("Dockerfile").read_text())
+    dockerfile = Path("Dockerfile").read_text()
+    rows = plan(Path("requirements.txt").read_text(), dockerfile,
+                candidate_pins=candidate_install_pins(Path("."), dockerfile))
     args.report.write_text(json.dumps(rows, indent=2) + "\n")
     if args.record_reviews:
         record_reviews(rows, args.run_url)
