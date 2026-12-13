@@ -168,8 +168,44 @@ def _file_identity(info):
             info.st_mtime_ns, info.st_ctime_ns, info.st_nlink)
 
 
+def _snapshot_failed_source(shared_root, label, row):
+    """Capture only the known regular file in a verified owned package."""
+    name = row.get("name")
+    if not isinstance(name, str) or not name:
+        raise _fail("Cannot identify failed pyLoad source safely")
+    try:
+        name = effective_settings({}, {"filename": name})["filename"]
+    except ValueError:
+        raise _fail("Cannot identify failed pyLoad source safely") from None
+    root_fd = folder_fd = None
+    try:
+        flags = os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW
+        root_fd = os.open(shared_root, flags)
+        try:
+            folder_fd = os.open(label, flags, dir_fd=root_fd)
+        except FileNotFoundError:
+            return None
+        entries = os.listdir(folder_fd)
+        if entries not in ([], [name]):
+            raise _fail("Unexpected files remain in failed pyLoad package")
+        file_id = None
+        if entries:
+            info = os.stat(name, dir_fd=folder_fd, follow_symlinks=False)
+            if not stat.S_ISREG(info.st_mode) or info.st_nlink != 1:
+                raise _fail("Failed pyLoad source is not an owned regular file")
+            file_id = _file_identity(info)
+        return name, (_directory_identity(os.fstat(root_fd)),
+                      _directory_identity(os.fstat(folder_fd)), file_id)
+    except OSError:
+        raise _fail("Failed pyLoad source identity could not be verified") from None
+    finally:
+        for fd in (folder_fd, root_fd):
+            if fd is not None:
+                os.close(fd)
+
+
 def _remove_completed_source(shared_root, label, name, identity):
-    """After verified package deletion, remove ONLY the copied source.
+    """After verified package deletion, remove ONLY the identified source.
 
     A substituted directory/file or extra entry is not ours to delete.
     No recursive traversal and no cleanup on unconfirmed package deletion.
@@ -231,6 +267,7 @@ async def run_pyload_candidate(*, url: str, api_url: str, api_key: str, shared_r
         raise ValueError("pyLoad workspace and service storage must be separate")
     label = "core-" + uuid4().hex
     identifier = None
+    fid = None
     output = None
     owned = False
     complete = False
@@ -283,9 +320,19 @@ async def run_pyload_candidate(*, url: str, api_url: str, api_key: str, shared_r
             return [output]
         finally:
             if owned:
+                snapshot = None
+                if fid is not None:
+                    try:
+                        package = await asyncio.wait_for(api.package(identifier, label), timeout=10)
+                        snapshot = _snapshot_failed_source(shared_root, label, _link(package, identifier, fid))
+                    except (Exception, asyncio.CancelledError):
+                        await on_log("pyLoad failed-source identity could not be verified; retained residual files")
                 try:
                     # No unbounded shield or persistent orphaned task.
                     await asyncio.wait_for(api.delete_owned(identifier, label), timeout=20)
+                    if snapshot is not None:
+                        name, identity = snapshot
+                        _remove_completed_source(shared_root, label, name, identity)
                 except (Exception, asyncio.CancelledError):
                     await on_log("pyLoad owned-package cleanup could not be verified")
             elif identifier is not None and not complete and output is None:

@@ -44,7 +44,7 @@ class Fixture:
             row = {"fid": 9, "package_id": 7, "name": name, "url": SOURCE,
                    "size": len(DATA) + (1 if self.fault == "size" else 0),
                    "status": 3 if not self.dest or self.polls == 1 else 0}
-            if self.fault == "failed" and self.dest:
+            if self.fault in {"failed", "failed-extra", "failed-replaced", "failed-cleanup"} and self.dest:
                 row["status"] = 8
             if self.fault == "wrong-fid" and self.dest:
                 row["fid"] = 10
@@ -54,6 +54,8 @@ class Fixture:
         if route == "push_to_queue":
             assert json.loads(request.content) == {"package_id": 7}
             self.dest = 1
+            if self.fault == "failed-extra":
+                (self.root / self.label / "unknown.bin").write_bytes(b"foreign fixture")
             if self.fault == "symlink":
                 target = self.root / self.label / "fixture.bin"
                 target.unlink()
@@ -62,13 +64,13 @@ class Fixture:
             return httpx.Response(200, content=b"null", headers={"Content-Type": "application/json"})
         if route == "delete_packages":
             assert json.loads(request.content) == {"package_ids": [7]}
-            self.deleted = self.fault != "cleanup"
+            self.deleted = self.fault not in {"cleanup", "failed-cleanup"}
             if self.deleted:
                 folder = self.root / self.label
                 if self.fault == "already-removed":
                     (folder / "fixture.bin").unlink()
                     folder.rmdir()
-                elif self.fault == "source-replaced":
+                elif self.fault in {"source-replaced", "failed-replaced"}:
                     (folder / "fixture.bin").rename(self.root / "original.bin")
                     (folder / "fixture.bin").write_bytes(DATA)
                 elif self.fault == "extra-file":
@@ -209,3 +211,33 @@ def test_internal_dispatch_requires_explicit_mode_and_isolation(monkeypatch, tmp
             assert not pyload_candidate_permitted(session, settings)
     finally:
         engine.dispose()
+
+
+@pytest.mark.parametrize("fault,cancel", [("failed", False), (None, True), ("size", False)])
+def test_failed_or_cancelled_exact_owned_source_is_reclaimed(tmp_path, fault, cancel):
+    fixture, work, logs, run = exercise(tmp_path, fault, cancel)
+    foreign = fixture.root / "other-package"
+    foreign.mkdir()
+    (foreign / "other.bin").write_bytes(b"other")
+    with pytest.raises(asyncio.CancelledError if cancel else EngineFailure):
+        asyncio.run(run())
+    assert fixture.deleted
+    assert not (fixture.root / fixture.label).exists()
+    assert (foreign / "other.bin").read_bytes() == b"other"
+    assert not list(work.iterdir())
+
+
+@pytest.mark.parametrize("fault", ["failed-extra", "failed-replaced", "failed-cleanup", "symlink", "wrong-fid"])
+def test_failed_source_cleanup_preserves_unconfirmed_files(tmp_path, fault):
+    fixture, work, logs, run = exercise(tmp_path, fault)
+    with pytest.raises(EngineFailure):
+        asyncio.run(run())
+    assert not list(work.iterdir())
+    assert (fixture.root / fixture.label / "fixture.bin").exists()
+    assert any("cleanup could not be verified" in line or "retained residual files" in line for line in logs)
+    if fault == "failed-extra":
+        assert (fixture.root / fixture.label / "unknown.bin").read_bytes() == b"foreign fixture"
+    elif fault == "failed-replaced":
+        assert (fixture.root / "original.bin").read_bytes() == DATA
+    elif fault == "symlink":
+        assert (fixture.root / "outside").read_bytes() == DATA
