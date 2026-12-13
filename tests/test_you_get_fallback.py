@@ -1,5 +1,6 @@
 """Deterministic fallback acceptance. Never contacts a real provider."""
 import asyncio
+from dataclasses import replace
 import sys
 from pathlib import Path
 
@@ -51,7 +52,7 @@ def executable(tmp_path, name, script):
     return str(path)
 
 
-@pytest.mark.parametrize("case", ["success", "cookie", "failed", "disabled", "busy", "missing", "target-settings", "cancelled", "stale-producer", "manifest-failure", "generic-unsupported"])
+@pytest.mark.parametrize("case", ["success", "cookie", "failed", "disabled", "busy", "missing", "target-settings", "cancelled", "stale-producer", "manifest-failure", "generic-unsupported", "not-opted-in"])
 def test_worker_fallback_contract(client, settings, auth_headers, monkeypatch, tmp_path, case):
     cookie_check = """
 import sys
@@ -83,7 +84,8 @@ p.write_bytes(b'verified secondary fixture')
 print('__DL_FILE__' + str(p.resolve()))
 """))
     factory = client.app.state.session_factory
-    worker = JobWorker(factory, settings)
+    assert settings.you_get_fallback_candidate is False
+    worker = JobWorker(factory, replace(settings, you_get_fallback_candidate=case != "not-opted-in"))
     calls = []
 
     overrides = {}
