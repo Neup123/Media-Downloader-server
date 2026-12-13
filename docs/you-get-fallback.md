@@ -10,3 +10,9 @@ The original requested engine remains in history, and verified output
 records the actual producer. A secondary failure gives a fixed safe
 message. A real provider acceptance remains required before enabling
 this candidate in the released path.
+
+The candidate is disabled by default. Only a separate, disposable acceptance
+environment may set `YOU_GET_FALLBACK_CANDIDATE=true` after reviewing the
+source and network boundary. Production settings, user payloads and presets
+cannot implicitly activate this fallback. The real provider acceptance
+remains open; a green synthetic test is not a production release decision.
