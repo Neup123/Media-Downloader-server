@@ -32,13 +32,18 @@ class TelegramIdentity:
     session_string: str = field(repr=False)
 
     def validate(self) -> None:
-        if (type(self.api_id) is not int or not 1 <= self.api_id <= 2**31 - 1
-                or not isinstance(self.api_hash, str)
-                or re.fullmatch(r"[a-fA-F0-9]{32}", self.api_hash) is None
-                or not isinstance(self.session_string, str)
+        validate_api_credentials(self.api_id, self.api_hash)
+        if (not isinstance(self.session_string, str)
                 or not 2 <= len(self.session_string) <= 512
                 or re.fullmatch(r"[A-Za-z0-9_=-]+", self.session_string) is None):
             raise ValueError("Invalid Telegram connection material")
+
+
+def validate_api_credentials(api_id: int, api_hash: str) -> None:
+    if (type(api_id) is not int or not 1 <= api_id <= 2**31 - 1
+            or not isinstance(api_hash, str)
+            or re.fullmatch(r"[a-fA-F0-9]{32}", api_hash) is None):
+        raise ValueError("Invalid Telegram connection material")
 
 
 def parse_telegram_post(url: str) -> TelegramPost:
@@ -64,17 +69,24 @@ def parse_telegram_post(url: str) -> TelegramPost:
 
 def _make_client(identity: TelegramIdentity):
     # Lazy import: no production dependency or implicit connection.
-    from telethon import TelegramClient
     from telethon.sessions import StringSession
 
+    identity.validate()
     session = StringSession(identity.session_string)
     # A StringSession carries a server address: do not dial a private/local
     # address supplied by a session export. Host-level egress remains required.
     if (not session.auth_key or not ipaddress.ip_address(session.server_address).is_global
             or session.port != 443 or not 1 <= session.dc_id <= 5):
         raise ValueError("Invalid Telegram session endpoint")
+    return _client_from_session(session, identity.api_id, identity.api_hash)
+
+
+def _client_from_session(session, api_id: int, api_hash: str):
+    from telethon import TelegramClient
+
+    validate_api_credentials(api_id, api_hash)
     return TelegramClient(
-        session, identity.api_id, identity.api_hash, timeout=10,
+        session, api_id, api_hash, timeout=10,
         request_retries=0, connection_retries=0, auto_reconnect=False,
         flood_sleep_threshold=0,
     )
