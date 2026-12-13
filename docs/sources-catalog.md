@@ -35,7 +35,8 @@ A source-planning catalog organized **by what the user must provide** — not by
 - [Yle Areena](https://areena.yle.fi/) — svtplay-dl. Finnish public-service programmes (to verify at integration).
 - [Youku](https://www.youku.com/) — you-get. Public videos (to verify at integration).
 - [AcFun](https://www.acfun.cn/) — you-get. Public videos (to verify at integration).
-- [MangaDex](https://mangadex.org/) — get-sauce. Manga chapters, with CBZ packaging; further get-sauce sources to verify at integration.
+- [Swedish Parliament (Riksdagen)](https://www.riksdagen.se/sv/webb-tv/) — svtplay-dl. One short public parliamentary clip passed the actual Core → disposable Nextcloud WebDAV, restart and re-delivery test ([run 49162606968](https://github.com/Neup123/Media-Downloader-server/actions/runs/49162606968)). Source reuse terms: [Swedish Parliament](https://www.riksdagen.se/en/about-the-website/share-information/). This does not certify every SVT Play provider or production deployment.
+- **get-sauce** — the pinned v1.10.0 [extractor map](https://github.com/gan-of-culture/get-sauce/blob/v1.10.0/extractors/extractors.go) has no dedicated MangaDex handler. Its [universal extractor](https://github.com/gan-of-culture/get-sauce/blob/v1.10.0/extractors/universal/universal.go) has a direct-file route; do not describe MangaDex chapter downloads as supported. Dedicated non-adult site acceptance remains unverified (#63).
 - **Direct file links (any host)** — aria2 / generic. Any plain file URL: documents (PDF), archives (ZIP), disc images (ISO), direct media files.
 - **Torrent and magnet links** — aria2. `.torrent` files and magnet links; seeding is disabled in the server configuration, so the instance never uploads.
 - **Raw stream manifests (any host)** — N_m3u8DL-RE. A direct `.m3u8` (HLS) or `.mpd` (DASH) URL, downloaded and merged into one file.
