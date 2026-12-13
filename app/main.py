@@ -109,8 +109,12 @@ def create_app(settings: Settings | None = None, start_worker: bool = True) -> F
                 status_code=422,
                 content={"detail": jsonable_encoder(exc.errors()), "reason_code": "malformed_link"},
             )
+        # Pydantic's default error details include the original input. Never
+        # echo malformed credentials (including arbitrary nested input).
         if request.url.path.startswith("/api/v1/provided-cookies/"):
             return JSONResponse(status_code=422, content={"detail": "Invalid cookie export or hostname"})
+        if request.url.path.startswith("/api/v1/cookies/"):
+            return JSONResponse(status_code=422, content={"detail": "Invalid cookie file upload"})
         return await request_validation_exception_handler(request, exc)
 
     def db_session():

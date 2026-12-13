@@ -99,3 +99,23 @@ def test_delete_cookie_symlink_does_not_follow_or_remove_it(settings, client, au
     response = client.delete("/api/v1/cookies/session.txt", headers=auth_headers)
     assert response.status_code == 404
     assert link.is_symlink() and outside.read_bytes() == b"synthetic outside file"
+
+
+def test_malformed_personal_cookie_upload_never_echoes_credentials(client, settings, auth_headers):
+    sentinel = "synthetic-cookie-value-must-not-be-returned"
+    for payload in (
+        {"content_base64": [sentinel]},
+        {"content_base64": {"secret": sentinel}},
+        {"wrong_field": sentinel},
+        [sentinel],
+        {"content_base64": "!" + sentinel},
+    ):
+        result = client.put("/api/v1/cookies/site.txt", json=payload, headers=auth_headers)
+        assert result.status_code == 422
+        assert sentinel not in result.text
+        assert not (settings.data_dir / "cookies" / "site.txt").exists()
+    malformed = client.put("/api/v1/cookies/site.txt", content='{"content_base64":"' + sentinel,
+                           headers={**auth_headers, "Content-Type": "application/json"})
+    assert malformed.status_code == 422
+    assert sentinel not in malformed.text
+    assert not (settings.data_dir / "cookies" / "site.txt").exists()
