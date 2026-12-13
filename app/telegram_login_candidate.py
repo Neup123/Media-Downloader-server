@@ -151,7 +151,8 @@ class TelegramLoginCoordinator:
             self._pending.pop(scope)
             client = None
             next_pending = None
-            connected_identity = None
+            newly_authorized = False
+            stored = False
             try:
                 try:
                     async with asyncio.timeout(self.TIMEOUT_SECONDS):
@@ -177,11 +178,13 @@ class TelegramLoginCoordinator:
                                 identity, pending.phone, pending.code_hash,
                                 LoginPhase.PASSWORD, pending.expires,
                             )
+                        if next_pending is None:
+                            newly_authorized = await client.is_user_authorized()
+                            if not newly_authorized:
+                                raise LoginError("Telegram did not authorize the connection")
                         if self._clock() >= pending.expires:
                             raise LoginError("Connection attempt expired")
                         if next_pending is None:
-                            if not await client.is_user_authorized():
-                                raise LoginError("Telegram did not authorize the connection")
                             account = await client.get_me()
                             if account is None or getattr(account, "bot", False):
                                 raise LoginError("A personal Telegram account is required")
@@ -193,15 +196,17 @@ class TelegramLoginCoordinator:
                                 with self._session_factory() as session:
                                     store_identity(session, owner_id, connected_identity, self._key)
                                     session.commit()
+                                stored = True
                             except Exception:
-                                # Revoke only this freshly authorized, unpersisted
-                                # session; never touch an existing stored account.
-                                try:
-                                    await asyncio.wait_for(client.log_out(), timeout=5)
-                                except Exception:
-                                    pass
                                 raise LoginError("Could not save the connection securely") from None
                 finally:
+                    # Revoke only a session newly authorized by this attempt
+                    # if it was not stored. Never touch an old saved account.
+                    if newly_authorized and not stored:
+                        try:
+                            await asyncio.wait_for(client.log_out(), timeout=5)
+                        except Exception:
+                            pass
                     await self._disconnect(client)
                 if next_pending is not None:
                     self._pending[scope] = next_pending
