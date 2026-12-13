@@ -12,7 +12,7 @@ import json
 from cryptography.fernet import Fernet
 from sqlalchemy.orm import Session
 
-from app.adapters.telegram_candidate import TelegramIdentity
+from app.adapters.telegram_candidate import TelegramIdentity, parse_telegram_post
 from app.db import TelegramCredential
 
 ADMIN_SCOPE = "admin:instance"
@@ -62,10 +62,28 @@ def has_own_identity(session: Session, owner_id: str | None) -> bool:
 
 def select_identity(session: Session, owner_id: str | None,
                     key: str | None) -> TelegramIdentity | None:
-    """Resolve immediately before use; return secrets only to the trusted caller."""
+    """Internal storage lookup only. Downloads must use select_identity_for_url."""
+    return _select_identity(session, owner_id, key, allow_shared=True)
+
+
+def select_identity_for_url(session: Session, owner_id: str | None,
+                            key: str | None, url: str) -> TelegramIdentity | None:
+    """Never use an administrator's shared account for another owner's private post.
+
+    Personal connections retain precedence, including fail-closed invalid
+    envelopes. A private channel without a personal connection is indistinguishable
+    from one with no shared account. The instance administrator can use their
+    own private posts through their explicitly trusted administrator scope.
+    """
+    post = parse_telegram_post(url)
+    return _select_identity(session, owner_id, key, allow_shared=post.channel_id is None)
+
+
+def _select_identity(session: Session, owner_id: str | None, key: str | None,
+                     *, allow_shared: bool) -> TelegramIdentity | None:
     scope = _scope(owner_id)
     row = session.get(TelegramCredential, scope)
-    if row is None and owner_id is not None:
+    if row is None and owner_id is not None and allow_shared:
         scope = ADMIN_SCOPE
         row = session.get(TelegramCredential, scope)
     if row is None:
