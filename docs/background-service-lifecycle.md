@@ -45,3 +45,24 @@ Remaining work: install reviewed/pinned daemons, connect engine admission,
 worker leases and hoster/fallback adapters, add native settings, measure real
 idle RAM and verify actual downloads in the isolated rig. The historical
 captcha-waiting state is deliberately not introduced in this patch.
+
+## Cobalt packaging candidate
+
+The candidate uses upstream cobalt 11.7.1 at an immutable source commit, the
+upstream pnpm lockfile, a separate Node process, and the same distro ffmpeg as
+Core. The runtime keeps the upstream source archive, AGPL license, immutable
+commit/version record and exact narrow tunnel-port patch at /opt/cobalt/source.
+Rebuild using the cobalt-build stage of Dockerfile; applying the included
+patch to the archived source produces the source used by the build. No Core
+license change is made. Do not publish this candidate until third-party
+source/notice distribution and guard integration have been reviewed.
+
+The smoke runs the actual installed daemon under the runtime UID, with no
+external network or provider URL. It verifies both loopback listeners, API
+version/commit, no fresh-install listener, explicit Always-on, shared
+On-demand leases, idle teardown, and reports a measured process RSS (not
+whole-container RAM). It does not certify external extraction, user cookies,
+provider fallback, source distribution of all dependencies, or the real
+kernel egress gate. The default job registry remains unchanged. The production
+egress guard remains unchanged in this slice; do not activate this candidate
+in a guarded production deployment until that integration passes separately.

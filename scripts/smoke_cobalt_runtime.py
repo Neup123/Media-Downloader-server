@@ -1,0 +1,135 @@
+"""Real bundled cobalt lifecycle smoke: no media source, account or external API.
+
+Run as the runtime UID in a disposable container. The fixed ports must not be
+mapped outside the container. Docker CI runs it with --network none.
+"""
+from __future__ import annotations
+
+import asyncio
+import json
+import secrets
+import socket
+import tarfile
+import tempfile
+from pathlib import Path
+
+import httpx
+
+from app.background_services import BackgroundServices
+from app.config import Settings
+from app.db import Job, initialize_database, make_engine, make_session_factory
+
+SOURCE = Path("/opt/cobalt/source")
+PORTS = (9000, 9001)
+
+
+def listening(port):
+    with socket.socket() as sock:
+        sock.settimeout(.2)
+        return sock.connect_ex(("127.0.0.1", port)) == 0
+
+
+def listeners_are_loopback():
+    seen = set()
+    for path in (Path("/proc/net/tcp"), Path("/proc/net/tcp6")):
+        if not path.exists():
+            continue
+        for line in path.read_text().splitlines()[1:]:
+            parts = line.split()
+            address, port = parts[1].split(":")
+            port = int(port, 16)
+            if parts[3] == "0A" and port in PORTS:
+                assert path.name == "tcp" and address == "0100007F", (path.name, address, port)
+                seen.add(port)
+    assert seen == set(PORTS), seen
+
+
+async def wait_ports(opened):
+    async with asyncio.timeout(10):
+        while any(listening(port) != opened for port in PORTS):
+            await asyncio.sleep(.1)
+
+
+def verify_source():
+    version = (SOURCE / "UPSTREAM-VERSION").read_text().strip()
+    commit = (SOURCE / "UPSTREAM-COMMIT").read_text().strip()
+    assert len(commit) == 40 and all(c in "0123456789abcdef" for c in commit)
+    assert "GNU AFFERO GENERAL PUBLIC LICENSE" in (SOURCE / "LICENSE").read_text()
+    with tarfile.open(SOURCE / "upstream.tar.gz") as source:
+        metadata = json.load(source.extractfile("api/package.json"))
+        assert metadata["version"] == version
+        assert source.extractfile("api/src/core/itunnel.js") is not None
+    assert (SOURCE / "patch_cobalt_tunnel.py").is_file()
+    return version, commit
+
+
+async def smoke():
+    version, commit = verify_source()
+    with tempfile.TemporaryDirectory(prefix="cobalt-runtime-") as directory:
+        root = Path(directory)
+        settings = Settings(database_url=f"sqlite:///{root / 'core.db'}",
+                            api_token=secrets.token_urlsafe(32), data_dir=root,
+                            output_dir=root / "downloads", max_concurrent_downloads=1,
+                            aria2_rpc_port=16800, encryption_key=None, allow_private_targets=False)
+        settings.prepare_directories()
+        engine = make_engine(settings.database_url)
+        initialize_database(engine)
+        sessions = make_session_factory(engine)
+        manager = BackgroundServices(sessions, settings, grace=.2, readiness_timeout=45)
+        try:
+            assert manager.settings_view("cobalt")["settings"] == {"mode": "off"}
+            await manager.apply("cobalt")
+            assert manager.services["cobalt"].process is None
+            await wait_ports(False)
+            print("FRESH_OFF=PASS", flush=True)
+
+            mode = await manager.save_mode("cobalt", {"mode": "always"})
+            assert mode["state"] == "running" and mode["service_error"] is None, mode
+            await wait_ports(True)
+            listeners_are_loopback()
+            async with httpx.AsyncClient(timeout=5, trust_env=False) as client:
+                response = await client.get("http://127.0.0.1:9000/")
+                response.raise_for_status()
+                info = response.json()
+                assert info["cobalt"]["version"] == version
+                assert info["git"]["commit"] == commit
+            process = manager.services["cobalt"].process
+            await asyncio.sleep(1)
+            rss = next(line for line in Path(f"/proc/{process.pid}/status").read_text().splitlines()
+                       if line.startswith("VmRSS:"))
+            print("ACTUAL_ALWAYS_LOOPBACK=PASS VERSION=" + version + " COMMIT=" + commit, flush=True)
+            print("IDLE_PROCESS_RSS_KIB=" + rss.split()[1], flush=True)
+
+            mode = await manager.save_mode("cobalt", {"mode": "on-demand"})
+            assert mode["state"] == "stopped" and process.returncode is not None
+            await wait_ports(False)
+            with sessions() as session:
+                jobs = [Job(engine="yt-dlp", url="https://example.org/fixture", status="starting") for _ in range(2)]
+                session.add_all(jobs)
+                session.commit()
+                ids = [job.id for job in jobs]
+            await asyncio.gather(*(manager.acquire("cobalt", job) for job in ids))
+            child = manager.services["cobalt"].process
+            await wait_ports(True)
+            assert manager.services["cobalt"].users == set(ids)
+            await manager.release("cobalt", ids[0])
+            await asyncio.sleep(.4)
+            assert child.returncode is None
+            await manager.release("cobalt", ids[1])
+            async with asyncio.timeout(15):
+                while manager.services["cobalt"].process is not None:
+                    await asyncio.sleep(.1)
+            assert child.returncode is not None
+            await wait_ports(False)
+            print("ACTUAL_ON_DEMAND_SHARED_AND_REAPED=PASS", flush=True)
+            mode = await manager.save_mode("cobalt", {"mode": "off"})
+            assert mode["state"] == "stopped"
+            await wait_ports(False)
+        finally:
+            await manager.close()
+            engine.dispose()
+    print("COBALT_RUNTIME_SMOKE=PASS", flush=True)
+
+
+if __name__ == "__main__":
+    asyncio.run(smoke())

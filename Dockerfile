@@ -48,6 +48,36 @@ RUN case "$TARGETARCH" in amd64) arch=x64 ;; arm64) arch=arm64 ;; *) exit 1 ;; e
     && cp LICENSE /artifact/UPSTREAM-LICENSE \
     && printf '%s\n' "$BBDOWN_VERSION" > /artifact/UPSTREAM-VERSION
 
+# Optional cobalt API is a separate, AGPL-licensed HTTP service. Preserve its
+# exact corresponding upstream source and the local fixed-loopback-port patch.
+FROM node:24-trixie-slim AS cobalt-build
+ARG COBALT_VERSION=11.7.1
+ARG COBALT_SOURCE=a636575b09de1fc55d9b8cd98cac88f5f2f16b42
+RUN apt-get update && apt-get install -y --no-install-recommends git python3 make g++ ffmpeg ca-certificates \
+    && rm -rf /var/lib/apt/lists/*
+WORKDIR /upstream-cobalt
+COPY scripts/patch_cobalt_tunnel.py /tmp/patch_cobalt_tunnel.py
+RUN git init && git remote add origin https://github.com/imputnet/cobalt.git \
+    && git fetch --depth=1 origin "$COBALT_SOURCE" && git checkout --detach FETCH_HEAD \
+    && test "$(git rev-parse HEAD)" = "$COBALT_SOURCE" \
+    && test "$(node -p "require('./api/package.json').version")" = "$COBALT_VERSION" \
+    && mkdir -p /cobalt-source /cobalt-metadata/.git/logs \
+    && git archive --format=tar.gz --output=/cobalt-source/upstream.tar.gz HEAD \
+    && cp LICENSE /cobalt-source/LICENSE \
+    && cp /tmp/patch_cobalt_tunnel.py /cobalt-source/patch_cobalt_tunnel.py \
+    && printf '%s\n' "$COBALT_SOURCE" >/cobalt-source/UPSTREAM-COMMIT \
+    && printf '%s\n' "$COBALT_VERSION" >/cobalt-source/UPSTREAM-VERSION \
+    && cp .git/config .git/HEAD /cobalt-metadata/.git/ \
+    && cp .git/logs/HEAD /cobalt-metadata/.git/logs/HEAD \
+    && python3 /tmp/patch_cobalt_tunnel.py /upstream-cobalt
+# Avoid the ffmpeg-static install script downloading an independent binary:
+# the same distribution-provided ffmpeg is used at build and runtime.
+ENV FFMPEG_BIN=/usr/bin/ffmpeg npm_config_build_from_source=true
+RUN corepack enable && pnpm install --prod --frozen-lockfile \
+    && pnpm deploy --filter=@imput/cobalt-api --prod /cobalt-runtime \
+    && cd /cobalt-runtime && test "$(node -p "require('ffmpeg-static')")" = /usr/bin/ffmpeg \
+    && test "$(node -p "require('./package.json').version")" = "$COBALT_VERSION"
+
 # Build the React web UI as static assets.
 FROM node:22-alpine AS web-build
 WORKDIR /web
@@ -83,6 +113,10 @@ WORKDIR /app
 COPY requirements.txt ./requirements.txt
 RUN pip install --no-cache-dir --upgrade pip \
     && pip install --no-cache-dir -r requirements.txt
+COPY --from=cobalt-build /usr/local/bin/node /usr/local/bin/node
+COPY --from=cobalt-build /cobalt-runtime /opt/cobalt/api
+COPY --from=cobalt-build /cobalt-metadata/.git /opt/cobalt/.git
+COPY --from=cobalt-build /cobalt-source /opt/cobalt/source
 COPY app/ ./app/
 COPY VERSION ./VERSION
 COPY openapi.yaml ./openapi.yaml

@@ -197,6 +197,10 @@ class BackgroundServices:
             env["HOME"] = str(directory)
             if name == "cobalt":
                 env.update(API_URL=base + "/", API_PORT=str(port), API_LISTEN_ADDRESS=host)
+                if not self.settings.cobalt_command:
+                    # Use the distro ffmpeg installed with Core; no extra binary
+                    # fetched by the npm dependency and no inherited proxy.
+                    env["FFMPEG_BIN"] = "/usr/bin/ffmpeg"
             service.process = await asyncio.create_subprocess_exec(
                 *self.command(name), stdout=asyncio.subprocess.PIPE,
                 stderr=asyncio.subprocess.STDOUT, env=env,

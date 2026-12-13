@@ -112,3 +112,9 @@ jobs:
           docker run --rm --network none --entrypoint python \
             -e PYTHONPATH=/app -v "$PWD/tests/e2e_manifest_transport.py:/tmp/e2e_manifest_transport.py:ro" \
             downloader-server:test /tmp/e2e_manifest_transport.py
+
+      - name: Verify the actual separately packaged cobalt process without network
+        run: |
+          docker run --rm --network none --entrypoint python \
+            -e PYTHONPATH=/app -v "$PWD/scripts/smoke_cobalt_runtime.py:/tmp/smoke_cobalt_runtime.py:ro" \
+            downloader-server:test /tmp/smoke_cobalt_runtime.py
