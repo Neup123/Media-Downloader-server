@@ -1,0 +1,173 @@
+"""Offline boundary tests for the pinned cobalt tunnel response contract."""
+import asyncio
+import json
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from threading import Thread
+
+import pytest
+
+from app.adapters.cobalt_tunnel import eligible_single_post, run_cobalt_tunnel
+from app.engine_failures import EngineFailure
+
+
+@pytest.mark.parametrize("url", [
+    "https://www.youtube.com/watch?v=dQw4w9WgXcQ",
+    "https://youtu.be/dQw4w9WgXcQ",
+    "https://www.instagram.com/p/ABC_123/",
+    "https://www.tiktok.com/@author/video/1234",
+    "https://x.com/author/status/123",
+    "https://www.facebook.com/reel/123",
+])
+def test_single_posts(url):
+    assert eligible_single_post(url)
+
+
+@pytest.mark.parametrize("url", [
+    "https://www.youtube.com/playlist?list=PL123",
+    "https://www.youtube.com/watch?v=dQw4w9WgXcQ&list=PL123",
+    "https://www.youtube.com/@author",
+    "https://www.youtube.com/watch?v=dQw4w9WgXcQ&v=aaaaaaaaaaa",
+    "https://www.youtube.com.evil.example/watch?v=dQw4w9WgXcQ",
+    "https://www.youtube.com@127.0.0.1/watch?v=dQw4w9WgXcQ",
+    "https://www.youtube.com:0/watch?v=dQw4w9WgXcQ",
+    "https://www.instagram.com/author/",
+    "https://www.tiktok.com/@author",
+    "https://x.com/author",
+    "https://www.facebook.com/author/videos",
+    "https://www.youtube.com/live/dQw4w9WgXcQ",
+    "http://www.youtube.com/watch?v=dQw4w9WgXcQ",
+])
+def test_denied_sources(url):
+    assert not eligible_single_post(url)
+
+
+@pytest.fixture
+def local_api():
+    class Handler(BaseHTTPRequestHandler):
+        def log_message(self, *_):
+            pass
+
+        def do_POST(self):
+            self.server.requests.append(("POST", self.path))
+            self.server.payload = json.loads(self.rfile.read(int(self.headers["Content-Length"])))
+            reply = self.server.reply
+            if reply is None:
+                reply = {"status": "tunnel", "filename": "media.mp4",
+                         "url": self.server.base + "/tunnel?id=synthetic-secret"}
+            data = json.dumps(reply).encode()
+            self.send_response(200)
+            self.send_header("Content-Type", "application/json")
+            self.send_header("Content-Length", str(len(data)))
+            self.end_headers()
+            self.wfile.write(data)
+
+        def do_GET(self):
+            self.server.requests.append(("GET", self.path))
+            self.send_response(self.server.code)
+            if self.server.code == 302:
+                self.send_header("Location", self.server.base + "/private")
+            self.send_header("Content-Type", self.server.mime)
+            self.send_header("Content-Length", str(self.server.length))
+            self.end_headers()
+            self.wfile.write(b"synthetic fixture bytes")
+
+    server = ThreadingHTTPServer(("127.0.0.1", 0), Handler)
+    server.base = f"http://127.0.0.1:{server.server_port}"
+    server.requests = []
+    server.reply = None
+    server.code = 200
+    server.mime = "video/mp4"
+    server.length = len(b"synthetic fixture bytes")
+    thread = Thread(target=server.serve_forever, daemon=True)
+    thread.start()
+    try:
+        yield server
+    finally:
+        server.shutdown()
+        server.server_close()
+        thread.join(timeout=3)
+
+
+async def noop(_):
+    pass
+
+
+async def not_cancelled():
+    return False
+
+
+def run(api, directory, **overrides):
+    options = dict(url="https://www.youtube.com/watch?v=dQw4w9WgXcQ",
+                   base_url=api.base, workdir=directory, on_progress=noop,
+                   on_log=noop, is_cancelled=not_cancelled)
+    options.update(overrides)
+    return asyncio.run(run_cobalt_tunnel(**options))
+
+
+def test_real_loopback_stream(local_api, tmp_path):
+    files = run(local_api, tmp_path)
+    assert files == [tmp_path / "media.mp4"]
+    assert files[0].read_bytes() == b"synthetic fixture bytes"
+    assert list(tmp_path.iterdir()) == files
+    assert local_api.payload["alwaysProxy"] is True
+    assert local_api.payload["localProcessing"] == "disabled"
+    assert len(local_api.requests) == 2
+
+
+@pytest.mark.parametrize("reply", [
+    {"status": "redirect", "url": "https://example.com/media.mp4", "filename": "media.mp4"},
+    {"status": "picker", "picker": [{"url": "http://127.0.0.1/private"}]},
+    {"status": "local-processing"},
+    {"status": "tunnel", "url": "http://169.254.169.254/tunnel?id=x", "filename": "media.mp4"},
+    {"status": "tunnel", "url": "http://127.0.0.1:1/tunnel?id=x", "filename": "media.mp4"},
+    {"status": "tunnel", "url": "file:///etc/passwd", "filename": "media.mp4"},
+])
+def test_reject_unsafe_responses(local_api, tmp_path, reply):
+    local_api.reply = reply
+    with pytest.raises(EngineFailure):
+        run(local_api, tmp_path)
+    assert len(local_api.requests) == 1
+    assert not list(tmp_path.iterdir())
+
+
+def test_bad_path_and_filename(local_api, tmp_path):
+    for url, name in [(local_api.base + "/private?x=1", "media.mp4"),
+                      (local_api.base + "/tunnel?id=x", "../escape"),
+                      (local_api.base + "/tunnel?id=x", ".hidden"),
+                      (local_api.base + "/tunnel?id=x#fragment", "media.mp4")]:
+        local_api.reply = {"status": "tunnel", "url": url, "filename": name}
+        with pytest.raises(EngineFailure):
+            run(local_api, tmp_path)
+    assert all(method == "POST" for method, _ in local_api.requests)
+    assert not list(tmp_path.iterdir())
+
+
+@pytest.mark.parametrize("code,mime,extra", [(302, "video/mp4", 0), (200, "text/html", 0),
+                                             (200, "video/mp4", 10), (429, "video/mp4", 0)])
+def test_bad_media_response_never_publishes(local_api, tmp_path, code, mime, extra):
+    local_api.code, local_api.mime = code, mime
+    local_api.length += extra
+    with pytest.raises(EngineFailure) as exc:
+        run(local_api, tmp_path)
+    assert "synthetic-secret" not in str(exc.value)
+    assert len(local_api.requests) == 2
+    assert not list(tmp_path.iterdir())
+
+
+def test_cancel_removes_partial(local_api, tmp_path):
+    calls = 0
+    async def cancel():
+        nonlocal calls
+        calls += 1
+        return calls >= 2
+    with pytest.raises(asyncio.CancelledError):
+        run(local_api, tmp_path, is_cancelled=cancel)
+    assert not list(tmp_path.iterdir())
+
+
+def test_existing_partial_is_not_overwritten(local_api, tmp_path):
+    old = tmp_path / "media.mp4.part"
+    old.write_bytes(b"existing")
+    with pytest.raises(FileExistsError):
+        run(local_api, tmp_path)
+    assert old.read_bytes() == b"existing"
