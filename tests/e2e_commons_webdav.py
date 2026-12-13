@@ -14,6 +14,12 @@ from e2e_p2_site_webdav import inspect_original_files, verify_remote_files
 
 SOURCE = "https://commons.wikimedia.org/wiki/File:Example.jpg"
 CATEGORY = "https://commons.wikimedia.org/wiki/Category:Sun_Setting_over_a_Lake"
+# Public-domain fixture listed in the category, independently identified by
+# its Commons description page (File:Beispiel.jpg) and original-file checksum.
+SELECTED_CATEGORY = "https://commons.wikimedia.org/wiki/Category:German-language_image_placeholders"
+SELECTED_FILE = "https://upload.wikimedia.org/wikipedia/commons/2/23/Beispiel.jpg"
+SELECTED_SHA1 = "ad8dce3c0c20858b108fb4ab73ac8d8231ab5285"
+SELECTED_SIZE = 13784
 OPTIONS = {
     # The upstream extractor may enumerate image revisions; explicitly request
     # the first file rather than assuming a File: page yields exactly one.
@@ -72,6 +78,78 @@ def report(category: str, **details) -> None:
         print("Safe fixture output counts: " + json.dumps(details, sort_keys=True), flush=True)
 
 
+def submit_and_wait(client, url, overrides):
+    response = client.post("/jobs", json={
+        "url": url, "engine": "gallery-dl",
+        "overrides": overrides,
+    })
+    if response.status_code != 202:
+        report("submission_rejected", http_status=response.status_code)
+        raise RuntimeError("Fixture submission rejected")
+    identifier = response.json()["id"]
+    deadline = time.monotonic() + 120
+    while time.monotonic() < deadline:
+        status = client.get(f"/jobs/{identifier}")
+        if status.status_code != 200:
+            report("status_unavailable")
+            raise RuntimeError("Fixture status unavailable")
+        job = status.json()
+        if job["status"] == "completed":
+            break
+        if job["status"] in {"failed", "cancelled", "skipped"}:
+            report(safe_failure_category(job))
+            raise RuntimeError("Fixture did not complete")
+        time.sleep(3)
+    else:
+        report("job_timeout")
+        raise RuntimeError("Fixture job timed out")
+    return job, identifier
+
+
+def verify_category_selection(client):
+    import subprocess
+    from app.gallery_selection import gallery_url_identity
+
+    expected_id = gallery_url_identity(SELECTED_FILE)
+    preview = client.post("/preview", json={
+        "url": SELECTED_CATEGORY, "engine": "gallery-dl", "max_entries": 50,
+    })
+    if preview.status_code != 200:
+        report("identity_preview_failed", http_status=preview.status_code)
+        raise RuntimeError("Identity category preview failed")
+    entries = preview.json().get("entries", [])
+    matches = [item for item in entries if item.get("selection_id") == expected_id]
+    if len(matches) != 1:
+        report("identity_not_found", match_count=len(matches))
+        raise RuntimeError("The reviewed public-domain fixture was not uniquely selectable")
+    job, identifier = submit_and_wait(client, SELECTED_CATEGORY, {
+        "gallery_item_ids": [matches[0]["selection_id"]],
+        "options": {"extractor.retries": "0", "extractor.timeout": "20"},
+    })
+    manifest = inspect_original_files(identifier)
+    if (len(manifest) != 1 or manifest[0]["size"] != SELECTED_SIZE
+            or not manifest[0]["relative"].lower().endswith(".jpg")
+            or manifest[0]["media_verified"] is not True):
+        report("identity_output_unexpected", **fixture_output_summary(manifest))
+        raise RuntimeError("Expected exactly the reviewed JPEG")
+    # Verify the original publisher's independent checksum, not just
+    # equality between an arbitrary local file and its remote copy.
+    check = subprocess.run(
+        ["docker", "exec", "downloader-server", "python", "-c",
+         "import hashlib,sys; from pathlib import Path; from app.completion import load_completed_files; "
+         "paths=load_completed_files(Path('/data/jobs')/sys.argv[1]); "
+         "assert len(paths)==1; print(hashlib.sha1(paths[0].read_bytes()).hexdigest())",
+         identifier],
+        capture_output=True, text=True, timeout=30, check=False,
+    )
+    if check.returncode != 0 or check.stdout.strip() != SELECTED_SHA1:
+        report("identity_publisher_checksum_mismatch")
+        raise RuntimeError("Selected output does not match the reviewed publisher checksum")
+    verify_remote_files(job, manifest, label="Commons selected category")
+    print("Commons actual category identity selection, publisher SHA-1 and WebDAV SHA-256 PASS", flush=True)
+    return manifest[0]["sha256"]
+
+
 def main() -> None:
     report("not_completed")
     preflight_source_dns(SOURCE)
@@ -88,30 +166,7 @@ def main() -> None:
             raise RuntimeError("Expected one selectable Commons category entry")
         print("Commons flat category preview: one bounded selectable entry PASS", flush=True)
         configure_webdav(client)
-        response = client.post("/jobs", json={
-            "url": SOURCE, "engine": "gallery-dl",
-            "overrides": {"options": OPTIONS},
-        })
-        if response.status_code != 202:
-            report("submission_rejected", http_status=response.status_code)
-            raise RuntimeError("Fixture submission rejected")
-        identifier = response.json()["id"]
-        deadline = time.monotonic() + 120
-        while time.monotonic() < deadline:
-            status = client.get(f"/jobs/{identifier}")
-            if status.status_code != 200:
-                report("status_unavailable")
-                raise RuntimeError("Fixture status unavailable")
-            job = status.json()
-            if job["status"] == "completed":
-                break
-            if job["status"] in {"failed", "cancelled", "skipped"}:
-                report(safe_failure_category(job))
-                raise RuntimeError("Fixture did not complete")
-            time.sleep(3)
-        else:
-            report("job_timeout")
-            raise RuntimeError("Fixture job timed out")
+        job, identifier = submit_and_wait(client, SOURCE, {"options": OPTIONS})
     manifest = inspect_original_files(identifier)
     if (
         len(manifest) != 1
@@ -122,8 +177,11 @@ def main() -> None:
         report("unexpected_fixture_output", **fixture_output_summary(manifest))
         raise RuntimeError("Expected one small JPEG")
     verify_remote_files(job, manifest)
+    with api_client() as client:
+        selected_sha256 = verify_category_selection(client)
     report("verified", file_count=1, size_bytes=manifest[0]["size"],
-           sha256=manifest[0]["sha256"], webdav_sha256_verified=True)
+           sha256=manifest[0]["sha256"], webdav_sha256_verified=True,
+           category_identity_verified=True, category_selected_sha256=selected_sha256)
 
 
 if __name__ == "__main__":
