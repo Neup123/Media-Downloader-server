@@ -6,6 +6,7 @@ on:
     types: [opened, synchronize]
     paths:
       - ".github/workflows/manual-commons-webdav.yml"
+      - "tests/e2e_commons_webdav.py"
 
 permissions:
   contents: read
