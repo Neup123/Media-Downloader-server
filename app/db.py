@@ -75,6 +75,40 @@ def record_cookie_auth_rejection(session: Session, filename: str, fingerprint: s
         return False
 
 
+class CookieAuthValidation(Base):
+    """Positive evidence only from an explicit protected-link comparison."""
+    __tablename__ = "cookie_auth_validations"
+
+    filename: Mapped[str] = mapped_column(String(255), primary_key=True)
+    fingerprint: Mapped[str] = mapped_column(String(64), primary_key=True)
+
+
+def cookie_authentication_status(session: Session, filename: str, fingerprint: str | None) -> str | None:
+    # Negative evidence wins for a generation; replacing the upload resets both.
+    if fingerprint is None:
+        return None
+    key = (filename, fingerprint)
+    if session.get(CookieAuthRejection, key) is not None:
+        return "expired_or_invalid"
+    if session.get(CookieAuthValidation, key) is not None:
+        return "valid"
+    return None
+
+
+def record_cookie_auth_validation(session: Session, filename: str, fingerprint: str) -> bool:
+    key = (filename, fingerprint)
+    try:
+        if session.get(CookieAuthValidation, key) is None:
+            with session.begin_nested():
+                session.add(CookieAuthValidation(filename=filename, fingerprint=fingerprint))
+                session.flush()
+        return session.get(CookieAuthValidation, key) is not None
+    except IntegrityError:
+        return session.get(CookieAuthValidation, key) is not None
+    except SQLAlchemyError:
+        return False
+
+
 class EngineSetting(Base):
     __tablename__ = "engine_settings"
 

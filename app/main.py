@@ -32,7 +32,7 @@ from app.adapters.process_env import downloader_environment
 from app.completion import load_completed_files
 from app.config import Settings
 from app.background_services import BackgroundServices, ENGINES as BACKGROUND_SERVICES
-from app.schemas import BackgroundServiceSettingsOut, CookieRemedyIn, CookieRemedyOut
+from app.schemas import BackgroundServiceSettingsOut, CookieRemedyIn, CookieRemedyOut, CookieTestIn, CookieTestOut
 from app.cookies import (
     store_cookie_file, provided_cookie_dir, provided_hostname, validate_provided_cookie_export,
     require_real_cookie_directory, current_cookie_auth_fingerprint, cookie_source_path, provided_cookie_for_url,
@@ -46,7 +46,7 @@ from app.options_catalog import get_catalog
 from app.engine_registry import ENGINE_SETTING_KEYS
 from app.engine_gate import disabled_engines, engine_permitted, set_engine_enabled
 from app.engine_failures import EngineFailure, EngineFailureKind
-from app.db import CookieAuthRejection, DeliverySetting, EngineSetting, EngineRule, Preset, Job, make_engine, make_session_factory, initialize_database, append_log, requeue_job, record_cookie_auth_rejection, utcnow
+from app.db import CookieAuthRejection, DeliverySetting, EngineSetting, EngineRule, Preset, Job, make_engine, make_session_factory, initialize_database, append_log, requeue_job, record_cookie_auth_rejection, record_cookie_auth_validation, cookie_authentication_status, utcnow
 from app.job_states import JobStatus, JobFailureReason, TERMINAL_STATUSES, ACTIVE_STATUSES, transition_job
 from app.delivery import DeliveryError, serialize_delivery, set_delivery_settings, encrypt_job_delivery, verify_delivery_destination
 from app.schemas import CookieUploadIn, CookieFileOut, CookieUploadedOut, CookieDeletedOut, DeliverySettingsIn, DeliverySettingsOut, DeliveryTestOut, EngineStatusOut, EngineOptionsOut, EngineSettingsIn, EngineSettingsOut, EngineRuleInput, EngineRuleOrderInput, PresetInput, JobBatchCreate, JobCreate, JobBatchOut, JobOut, MediaPreviewIn, TorrentManifestIn, MediaPreviewOut, TorrentManifestOut, DirectMetadataIn, DirectMetadataOut
@@ -161,6 +161,45 @@ def create_app(settings: Settings | None = None, start_worker: bool = True) -> F
             })
         return {"status": "ready", "service": "downloader-server"}
 
+    async def preview_with_cookie(url, source, personal_name, session, *, max_entries, offset, **probe_options):
+        try:
+            with materialize_cookie_file(source, config.data_dir / "preview", config.encryption_key) as cookie:
+                # Do not let a multi-site browser export accompany a
+                # preview of an unrelated redirect destination.
+                validate_provided_cookie_export(cookie.read_bytes(), urlsplit(url).hostname or "")
+                try:
+                    result = await inspect_ytdlp(url, max_entries=max_entries,
+                                                offset=offset, cookie_file=cookie, **probe_options)
+                except PreviewError as exc:
+                    if exc.reason_code == "cookie_auth_required":
+                        raise EngineFailure(EngineFailureKind.AUTH_REQUIRED, "Preview authentication rejected") from None
+                    raise
+        except CookieAuthenticationRejected as exc:
+            # Only record actual rejection of the selected personal generation.
+            # Shared credentials are never disclosed, even on failure.
+            if personal_name is None:
+                raise PreviewError("Media preview could not be checked") from None
+            try:
+                if not record_cookie_auth_rejection(session, personal_name, exc.fingerprint):
+                    raise PreviewError("Media preview could not be checked") from None
+                session.commit()
+            except SQLAlchemyError:
+                session.rollback()
+                raise PreviewError("Media preview could not be checked") from None
+            # A concurrent replacement must be allowed to try.
+            if current_cookie_auth_fingerprint(source) != exc.fingerprint:
+                raise PreviewError("Media preview could not be checked") from None
+            raise PreviewError("Source requires valid site cookies", "cookie_auth_required") from None
+        except (EngineFailure, ValueError, OSError):
+            raise PreviewError("Media preview could not be checked") from None
+        # Private thumbnail URLs can carry reusable upstream
+        # capability tokens. Keep authenticated preview metadata
+        # but omit those URLs from both root and list entries.
+        result["thumbnail"] = None
+        for entry in result.get("entries", []):
+            entry["thumbnail"] = None
+        return result
+
     @app.post("/api/v1/preview", response_model=MediaPreviewOut, response_model_exclude_unset=True, tags=["jobs"])
     async def preview_media(payload: MediaPreviewIn, _: bool = Depends(authenticate),
                             session: Session = Depends(db_session)):
@@ -192,42 +231,8 @@ def create_app(settings: Settings | None = None, start_worker: bool = True) -> F
                 if source is None:
                     result = await inspect_ytdlp(url, max_entries=payload.max_entries, offset=payload.offset)
                 else:
-                    try:
-                        with materialize_cookie_file(source, config.data_dir / "preview", config.encryption_key) as cookie:
-                            # Do not let a multi-site browser export accompany a
-                            # preview of an unrelated redirect destination.
-                            validate_provided_cookie_export(cookie.read_bytes(), urlsplit(url).hostname or "")
-                            try:
-                                result = await inspect_ytdlp(url, max_entries=payload.max_entries,
-                                                            offset=payload.offset, cookie_file=cookie)
-                            except PreviewError as exc:
-                                if exc.reason_code == "cookie_auth_required":
-                                    raise EngineFailure(EngineFailureKind.AUTH_REQUIRED, "Preview authentication rejected") from None
-                                raise
-                    except CookieAuthenticationRejected as exc:
-                        # Only record actual rejection of the selected personal generation.
-                        # Shared credentials are never disclosed, even on failure.
-                        if payload.cookies_file is None:
-                            raise PreviewError("Media preview could not be checked") from None
-                        try:
-                            if not record_cookie_auth_rejection(session, payload.cookies_file, exc.fingerprint):
-                                raise PreviewError("Media preview could not be checked") from None
-                            session.commit()
-                        except SQLAlchemyError:
-                            session.rollback()
-                            raise PreviewError("Media preview could not be checked") from None
-                        # A concurrent replacement must be allowed to try.
-                        if current_cookie_auth_fingerprint(source) != exc.fingerprint:
-                            raise PreviewError("Media preview could not be checked") from None
-                        raise PreviewError("Source requires valid site cookies", "cookie_auth_required") from None
-                    except (EngineFailure, ValueError, OSError):
-                        raise PreviewError("Media preview could not be checked") from None
-                    # Private thumbnail URLs can carry reusable upstream
-                    # capability tokens. Keep authenticated preview metadata
-                    # but omit those URLs from both root and list entries.
-                    result["thumbnail"] = None
-                    for entry in result.get("entries", []):
-                        entry["thumbnail"] = None
+                    result = await preview_with_cookie(url, source, payload.cookies_file, session,
+                                                       max_entries=payload.max_entries, offset=payload.offset)
             if payload.engine != "yt-dlp" or not engine_permitted(session, "bbdown"):
                 result.pop("bbdown_engine", None)
             if (payload.engine == "yt-dlp" and payload.offset == 0
@@ -457,10 +462,63 @@ def create_app(settings: Settings | None = None, start_worker: bool = True) -> F
                 continue
             row = {"filename": p.name, "size_bytes": p.stat().st_size}
             fingerprint = current_cookie_auth_fingerprint(p)
-            if fingerprint is not None and session.get(CookieAuthRejection, (p.name, fingerprint)) is not None:
-                row["authentication_status"] = "expired_or_invalid"
+            status = cookie_authentication_status(session, p.name, fingerprint)
+            if status is not None:
+                row["authentication_status"] = status
             rows.append(row)
         return rows
+
+    @app.post("/api/v1/cookies/{filename}/test", response_model=CookieTestOut, tags=["engines"])
+    async def test_cookie_file(filename: str, payload: CookieTestIn, _: bool = Depends(authenticate),
+                               session: Session = Depends(db_session)):
+        """Compare a bounded public metadata probe with an explicitly selected cookie."""
+        try:
+            url = validate_target_url(payload.url, "yt-dlp", False)
+            if urlsplit(url).scheme != "https":
+                raise ValueError("HTTPS required")
+            validate_owner_cookie_selection(payload.owner_id, url, filename)
+            source = cookie_source_path(config.data_dir / "cookies", filename)
+        except (ValueError, OSError):
+            raise HTTPException(status_code=422, detail="Invalid site cookie test request") from None
+        if not engine_permitted(session, "yt-dlp"):
+            return {"result": "inconclusive"}
+        fingerprint = current_cookie_auth_fingerprint(source)
+        if fingerprint is None:
+            return {"result": "inconclusive"}
+        try:
+            await asyncio.to_thread(preflight_source_dns, url)
+            try:
+                await inspect_ytdlp(url, max_entries=1, offset=0, timeout_seconds=10)
+            except PreviewError as exc:
+                if exc.reason_code != "cookie_auth_required":
+                    return {"result": "inconclusive"}
+            else:
+                # A public source cannot establish that the cookie worked.
+                return {"result": "inconclusive"}
+            await preview_with_cookie(url, source, filename, session,
+                                      max_entries=1, offset=0, timeout_seconds=10)
+        except PreviewError as exc:
+            if (exc.reason_code == "cookie_auth_required"
+                    and current_cookie_auth_fingerprint(source) == fingerprint
+                    and cookie_authentication_status(session, filename, fingerprint) == "expired_or_invalid"):
+                return {"result": "expired_or_invalid"}
+            return {"result": "inconclusive"}
+        except (ValueError, OSError):
+            return {"result": "inconclusive"}
+        if current_cookie_auth_fingerprint(source) != fingerprint:
+            return {"result": "inconclusive"}
+        try:
+            # Do not let a successful test erase a concurrent or prior typed rejection.
+            if not record_cookie_auth_validation(session, filename, fingerprint):
+                session.rollback()
+                return {"result": "inconclusive"}
+            session.commit()
+            if (current_cookie_auth_fingerprint(source) == fingerprint
+                    and cookie_authentication_status(session, filename, fingerprint) == "valid"):
+                return {"result": "valid"}
+        except SQLAlchemyError:
+            session.rollback()
+        return {"result": "inconclusive"}
 
     @app.put("/api/v1/cookies/{filename}", response_model=CookieUploadedOut, tags=["engines"])
     def upload_cookie_file(filename: str, payload: CookieUploadIn, _: bool = Depends(authenticate)):
