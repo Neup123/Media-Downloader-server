@@ -6,6 +6,7 @@ from typing import Any
 from uuid import uuid4
 
 from sqlalchemy import Boolean, DateTime, Integer, String, Text, Index, create_engine, inspect, select, text
+from sqlalchemy.exc import IntegrityError, SQLAlchemyError
 from sqlalchemy.orm import DeclarativeBase, Mapped, Session, mapped_column, sessionmaker
 from sqlalchemy.types import JSON
 
@@ -57,6 +58,21 @@ class CookieAuthRejection(Base):
 
     filename: Mapped[str] = mapped_column(String(255), primary_key=True)
     fingerprint: Mapped[str] = mapped_column(String(64), primary_key=True)
+
+
+def record_cookie_auth_rejection(session: Session, filename: str, fingerprint: str) -> bool:
+    """Single idempotent writer for immutable negative evidence; caller commits."""
+    key = (filename, fingerprint)
+    try:
+        if session.get(CookieAuthRejection, key) is None:
+            with session.begin_nested():
+                session.add(CookieAuthRejection(filename=filename, fingerprint=fingerprint))
+                session.flush()
+        return session.get(CookieAuthRejection, key) is not None
+    except IntegrityError:
+        return session.get(CookieAuthRejection, key) is not None
+    except SQLAlchemyError:
+        return False
 
 
 class EngineSetting(Base):

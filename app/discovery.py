@@ -18,7 +18,7 @@ PREVIEW_TIMEOUT_SECONDS = 45
 
 
 REASON_CODES = frozenset({
-    "malformed_link", "unsupported_domain", "item_not_found", "not_media", "could_not_check",
+    "malformed_link", "unsupported_domain", "item_not_found", "not_media", "could_not_check", "cookie_auth_required",
 })
 
 
@@ -198,6 +198,7 @@ async def inspect_ytdlp(
     offset: int = 0,
     executable: str = "yt-dlp",
     timeout_seconds: int = PREVIEW_TIMEOUT_SECONDS,
+    cookie_file: Path | None = None,
 ) -> dict[str, Any]:
     if not 1 <= max_entries <= 100:
         raise ValueError("max_entries must be between 1 and 100")
@@ -216,6 +217,10 @@ async def inspect_ytdlp(
             "--skip-download", "--no-warnings", url,
         ]
     )
+    if cookie_file is not None:
+        if not structured:
+            raise ValueError("Authenticated previews require the structured probe")
+        argv.append(str(cookie_file))
     process = await asyncio.create_subprocess_exec(
         *argv, stdout=asyncio.subprocess.PIPE,
         stderr=asyncio.subprocess.PIPE if structured else asyncio.subprocess.DEVNULL,

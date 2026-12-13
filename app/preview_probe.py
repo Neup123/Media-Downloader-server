@@ -81,10 +81,11 @@ def classify_extraction_failure(
             continue
         # A 404 from a thumbnail/API/secondary request does not by itself
         # prove the item URL is gone.
-        if status in (404, 410) and isinstance(failed_url, str) and (
-            urldefrag(failed_url).url == urldefrag(source_url).url
-        ):
-            return "item_not_found"
+        if isinstance(failed_url, str) and urldefrag(failed_url).url == urldefrag(source_url).url:
+            if status in (404, 410):
+                return "item_not_found"
+            if status == 401 and dedicated_claim:
+                return "cookie_auth_required"
 
     if any(isinstance(cause, UnsupportedError) for cause in causes):
         if source_fetched:
@@ -101,7 +102,7 @@ def classify_extraction_failure(
     return "could_not_check"
 
 
-def inspect(url: str, max_entries: int, offset: int) -> dict:
+def inspect(url: str, max_entries: int, offset: int, cookie_file: str | None = None) -> dict:
     params = {
         "ignoreconfig": True,
         "quiet": True,
@@ -113,6 +114,8 @@ def inspect(url: str, max_entries: int, offset: int) -> dict:
         "playlistend": offset + max_entries + 1,
         "logger": _SilentLogger(),
     }
+    if cookie_file is not None:
+        params["cookiefile"] = cookie_file
     with SourceAwareYoutubeDL(url, params) as ydl:
         dedicated_claim = any(
             key != "Generic" and extractor.suitable(url)
@@ -135,12 +138,12 @@ def inspect(url: str, max_entries: int, offset: int) -> dict:
 
 
 def main() -> int:
-    if len(sys.argv) != 4:
+    if len(sys.argv) not in (4, 5):
         print('{"reason_code":"could_not_check"}', file=sys.stderr)
         return 1
     try:
         max_entries, offset, url = int(sys.argv[1]), int(sys.argv[2]), sys.argv[3]
-        metadata = inspect(url, max_entries, offset)
+        metadata = inspect(url, max_entries, offset, sys.argv[4] if len(sys.argv) == 5 else None)
         print(json.dumps(metadata))
         return 0
     except SystemExit:
