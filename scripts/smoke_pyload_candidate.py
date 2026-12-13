@@ -2,6 +2,10 @@
 from __future__ import annotations
 
 import asyncio
+import hashlib
+import http.server
+import os
+import threading
 import json
 import secrets
 import socket
@@ -11,6 +15,7 @@ from pathlib import Path
 
 import httpx
 
+from app.adapters.pyload_candidate import run_pyload_candidate
 from app.background_services import BackgroundServices
 from app.config import Settings
 from app.db import Job, initialize_database, make_engine, make_session_factory
@@ -47,6 +52,62 @@ async def wait_closed():
     async with asyncio.timeout(15):
         while listening(8000):
             await asyncio.sleep(.1)
+
+
+async def verify_package_handoff(root, manager, settings, job_id):
+    # The fixture IP is assigned to lo by the disposable network-none
+    # workflow. Assert actual namespace isolation before any request.
+    assert os.geteuid() == 10001
+    assert set(name for _, name in socket.if_nameindex()) == {"lo"}
+    assert all(line.split()[1] != "00000000" for line in Path("/proc/net/route").read_text().splitlines()[1:])
+    address = "192.0.0.9"
+    payload = b"synthetic pyLoad fixture\n" * 8192
+    requests = []
+    class Handler(http.server.BaseHTTPRequestHandler):
+        def log_message(self, *_):
+            pass
+
+        def do_HEAD(self):
+            self.send_response(200)
+            self.send_header("Content-Length", str(len(payload)))
+            self.send_header("Content-Type", "application/octet-stream")
+            self.end_headers()
+
+        def do_GET(self):
+            if self.path != "/fixture.bin":
+                self.send_error(404)
+                return
+            requests.append(self.path)
+            self.do_HEAD()
+            self.wfile.write(payload)
+
+    server = http.server.ThreadingHTTPServer((address, 0), Handler)
+    thread = threading.Thread(target=server.serve_forever, daemon=True)
+    thread.start()
+    async def noop(_):
+        pass
+    async def never():
+        return False
+    await manager.acquire("pyload", job_id)
+    try:
+        async with asyncio.timeout(90):
+            paths = await run_pyload_candidate(
+                url=f"http://{address}:{server.server_port}/fixture.bin",
+                api_url=settings.pyload_api_url, api_key=settings.pyload_api_key,
+                shared_root=settings.pyload_shared_root, workdir=root / "candidate-output",
+                on_progress=noop, on_log=noop, is_cancelled=never,
+            )
+        assert len(paths) == 1 and requests
+        assert hashlib.sha256(paths[0].read_bytes()).digest() == hashlib.sha256(payload).digest()
+        from app.completion import load_completed_files, save_completed_files
+        save_completed_files(paths[0].parent, paths)
+        assert load_completed_files(paths[0].parent) == paths
+        print("ACTUAL_PYLOAD_PACKAGE_SHA256_AND_MANIFEST=PASS", flush=True)
+    finally:
+        await manager.release("pyload", job_id)
+        server.shutdown()
+        server.server_close()
+        thread.join(timeout=5)
 
 
 async def smoke():
@@ -112,6 +173,8 @@ async def smoke():
                 session.add_all(jobs)
                 session.commit()
                 ids = [job.id for job in jobs]
+            if os.getenv("PYLOAD_ISOLATED_PACKAGE_SMOKE") == "1":
+                await verify_package_handoff(root, manager, settings, ids[0])
             await asyncio.gather(*(manager.acquire("pyload", job) for job in ids))
             child = manager.services["pyload"].process
             assert manager.services["pyload"].users == set(ids)

@@ -26,6 +26,8 @@ def main():
         ("webui", "develop", False), ("webui", "use_ssl", False),
         ("webui", "trusted_proxies", 0), ("general", "debug_mode", False),
         ("reconnect", "enabled", False), ("proxy", "enabled", False),
+        ("general", "folder_per_package", True),
+        ("download", "chunks", 1),
         ("log", "filelog", False),
     ):
         config.set(section, option, value)
