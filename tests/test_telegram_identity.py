@@ -5,7 +5,8 @@ from sqlalchemy.orm import Session
 
 from app.adapters.telegram_candidate import TelegramIdentity
 from app.db import TelegramCredential, initialize_database, make_engine
-from app.telegram_identity import has_own_identity, remove_identity, select_identity, select_identity_for_url, store_identity
+from app.telegram_identity import (download_lease_current, has_own_identity, remove_identity,
+                                   select_download_lease, select_identity, select_identity_for_url, store_identity)
 
 ADMIN = TelegramIdentity(1, "a" * 32, "1fixture_admin")
 ALICE = TelegramIdentity(2, "b" * 32, "1fixture_alice")
@@ -139,3 +140,30 @@ def test_private_boundary_does_not_weaken_invalid_personal_fail_closed(database)
                 select_identity_for_url(session, "alice", key, url)
         with pytest.raises(ValueError):
             select_identity_for_url(session, "bob", key, "https://t.me.example.org/fixture_channel/123")
+
+
+def test_download_lease_tracks_exact_generation_and_precedence(database):
+    engine, key = database
+    public = "https://t.me/fixture_channel/123"
+    private = "https://t.me/c/123456789/123"
+    with Session(engine) as session:
+        store_identity(session, None, ADMIN, key)
+        store_identity(session, "alice", ALICE, key)
+        personal = select_download_lease(session, "alice", key, private)
+        shared = select_download_lease(session, "bob", key, public)
+        assert personal.identity == ALICE and shared.identity == ADMIN
+        assert select_download_lease(session, "bob", key, private) is None
+        assert download_lease_current(session, personal)
+        assert download_lease_current(session, shared)
+        assert "fixture" not in repr(shared)
+        store_identity(session, "bob", BOB, key)
+        assert not download_lease_current(session, shared)
+        assert download_lease_current(session, personal)
+        new = select_download_lease(session, "bob", key, public)
+        assert new.identity == BOB
+        store_identity(session, "bob", BOB, key)
+        assert not download_lease_current(session, new)
+        remove_identity(session, None)
+        assert download_lease_current(session, personal)
+        remove_identity(session, "alice")
+        assert not download_lease_current(session, personal)

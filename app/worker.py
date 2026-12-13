@@ -31,7 +31,8 @@ from app.job_states import JobStatus, TERMINAL_STATUSES, ACTIVE_STATUSES, ENGINE
 from app.delivery import deliver_files
 from app.redaction import _redact
 from app.engine_registry import ENGINE_DEFAULTS, ENGINE_DESCRIPTIONS, ENGINE_SETTING_KEYS
-from app.engine_gate import disabled_engines, engine_permitted, pyload_candidate_permitted
+from app.engine_gate import disabled_engines, engine_permitted, pyload_candidate_permitted, telegram_candidate_permitted
+from app.telegram_download import run_scoped_telegram
 from app.cookies import CookieAuthenticationRejected, provided_cookie_for_url
 from app.user_failures import user_failure_message, user_failure_reason
 from app.security import preflight_source_dns
@@ -176,7 +177,7 @@ class JobWorker:
         for job in queued_jobs:
             if len(selected) >= slots:
                 break
-            limit = 1 if job.engine == "pyload" else self.settings.max_concurrent_per_engine.get(job.engine, 1)
+            limit = 1 if job.engine in {"pyload", "telegram"} else self.settings.max_concurrent_per_engine.get(job.engine, 1)
             if engine_counts.get(job.engine, 0) >= limit:
                 continue
             selected.append(job)
@@ -216,6 +217,8 @@ class JobWorker:
                         blocked = saturated_engines | disabled_engines(session)
                         if active_counts.get("pyload", 0) or not pyload_candidate_permitted(session, self.settings):
                             blocked.add("pyload")
+                        if active_counts.get("telegram", 0) or not telegram_candidate_permitted(self.settings):
+                            blocked.add("telegram")
                         queued = get_queued_jobs(session, max(100, slots), blocked)
                     for job in self._select_queued_jobs(queued, slots):
                         job_id = job.id
@@ -350,6 +353,9 @@ class JobWorker:
             if job.engine == "pyload":
                 if not pyload_candidate_permitted(session, self.settings):
                     return
+            elif job.engine == "telegram":
+                if not telegram_candidate_permitted(self.settings):
+                    return
             elif not engine_permitted(session, job.engine):
                 return
             transition_job(job, JobStatus.STARTING)
@@ -435,6 +441,11 @@ class JobWorker:
                         or parsed.hostname != "192.0.0.9" or parsed.path != "/fixture.bin"
                         or parsed.username or parsed.password or parsed.query or parsed.fragment):
                     raise ValueError("Isolated pyLoad candidate accepts fixture jobs only")
+            if engine == "telegram":
+                from app.adapters.telegram_candidate import parse_telegram_post
+                parse_telegram_post(url)
+                if overrides:
+                    raise ValueError("Telegram candidate does not accept job overrides")
             # A workspace error must pass through the normal FAILED transition.
             workdir = (self.settings.data_dir / "jobs" / job_id).resolve()
             workdir.mkdir(parents=True, exist_ok=True)
@@ -568,6 +579,12 @@ class JobWorker:
                         executable="BBDown", url=url, workdir=workdir,
                         global_settings=global_settings, overrides=overrides,
                         cookie_dir=cookie_dir, encryption_key=self.settings.encryption_key,
+                        on_progress=on_progress, on_log=on_log, is_cancelled=is_cancelled,
+                    )
+                elif engine == "telegram":
+                    files = await run_scoped_telegram(
+                        session_factory=self.session_factory, encryption_key=self.settings.encryption_key,
+                        owner_id=owner_id, url=url, workdir=workdir,
                         on_progress=on_progress, on_log=on_log, is_cancelled=is_cancelled,
                     )
                 elif engine == "pyload":

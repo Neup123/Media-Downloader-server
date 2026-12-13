@@ -74,3 +74,47 @@ or production deployment is part of this workflow.
 After the live test, disconnect the new test account, verify its
 session was revoked, then remove only the disposable project and its
 unique volume.
+
+
+## Internal download worker candidate
+
+The same explicit guarded-runtime gate also controls the internal
+`telegram` worker dispatch. The public engine registry and job
+submission schema do not admit Telegram; only trusted internal
+candidate jobs may exercise this path. One candidate transfer at a
+time uses the existing scheduler, job transition table, timeout,
+workspace recovery, completion manifest and delivery writer.
+
+Immediately before a fresh transfer, the worker selects the exact
+owner/public-post credential generation from the encrypted store.
+The in-memory lease binds the selected scope and ciphertext fingerprint.
+A changed or deleted generation, or a new personal connection taking
+precedence over a shared account, terminates the current transfer
+rather than switching identities mid-download. Progress callbacks and
+a one-second bounded-invocation watchdog check the current generation,
+including when the provider is idle. No lease, hash or credential is
+persisted in the job or returned to the caller. Already completed
+verified files may still be redelivered without contacting Telegram.
+This is not instantaneous interruption of a provider call already in
+flight or rollback of previously completed deliveries.
+
+Synthetic tests exercise missing/private shared scope, replacement,
+revocation without progress, cancellation, default gate denial,
+manifest creation and verified local delivery. Real provider traffic,
+signed public job admission, owner-specific live WebDAV and native
+settings still require separate acceptance.
+
+
+The guarded candidate workflow also runs the actual scheduler and
+Telegram adapter (with a synthetic client injected at its transport
+boundary) against a disposable Nextcloud 35 instance. It uses the
+existing encrypted per-job WebDAV configuration, verifies remote
+bytes by SHA-256, verifies the completed manifest, and demonstrates
+that removing a personal account cannot expose a private channel via
+the instance account. Both containers share a loopback-only
+namespace. The test substitutes the scheduler admission and source
+DNS checks solely in that namespace because the fixture DAV server
+uses private loopback HTTP; it explicitly verifies that the real
+guarded-runtime gate rejects those configuration exceptions.
+No live Telegram connection, production namespace or externally
+accessible HTTPS delivery endpoint is tested by this acceptance.

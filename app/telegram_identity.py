@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import hashlib
 import json
+from dataclasses import dataclass
 
 from cryptography.fernet import Fernet
 from sqlalchemy.orm import Session
@@ -81,19 +82,57 @@ def select_identity_for_url(session: Session, owner_id: str | None,
     from one with no shared account. The instance administrator can use their
     own private posts through their explicitly trusted administrator scope.
     """
+    lease = select_download_lease(session, owner_id, key, url)
+    return lease.identity if lease else None
+
+
+@dataclass(frozen=True, repr=False)
+class TelegramDownloadLease:
+    """Process-local connection generation; never persist or serialize."""
+    identity: TelegramIdentity
+    owner_id: str | None
+    url: str
+    scope: str
+    fingerprint: str
+
+
+def _selected_row(session: Session, owner_id: str | None, *, allow_shared: bool):
+    row = session.get(TelegramCredential, _scope(owner_id))
+    if row is None and owner_id is not None and allow_shared:
+        row = session.get(TelegramCredential, ADMIN_SCOPE)
+    return row
+
+
+def _fingerprint(row):
+    return hashlib.sha256(row.ciphertext.encode("utf-8")).hexdigest()
+
+
+def select_download_lease(session: Session, owner_id: str | None,
+                          key: str | None, url: str) -> TelegramDownloadLease | None:
     post = parse_telegram_post(url)
-    return _select_identity(session, owner_id, key, allow_shared=post.channel_id is None)
+    row = _selected_row(session, owner_id, allow_shared=post.channel_id is None)
+    if row is None:
+        return None
+    return TelegramDownloadLease(_decode_identity(row, key), owner_id, url,
+                                 row.scope, _fingerprint(row))
+
+
+def download_lease_current(session: Session, lease: TelegramDownloadLease) -> bool:
+    """Check current precedence and exact stored generation without decrypting again."""
+    post = parse_telegram_post(lease.url)
+    row = _selected_row(session, lease.owner_id, allow_shared=post.channel_id is None)
+    return (row is not None and row.scope == lease.scope
+            and _fingerprint(row) == lease.fingerprint)
 
 
 def _select_identity(session: Session, owner_id: str | None, key: str | None,
                      *, allow_shared: bool) -> TelegramIdentity | None:
-    scope = _scope(owner_id)
-    row = session.get(TelegramCredential, scope)
-    if row is None and owner_id is not None and allow_shared:
-        scope = ADMIN_SCOPE
-        row = session.get(TelegramCredential, scope)
-    if row is None:
-        return None
+    row = _selected_row(session, owner_id, allow_shared=allow_shared)
+    return _decode_identity(row, key) if row is not None else None
+
+
+def _decode_identity(row: TelegramCredential, key: str | None) -> TelegramIdentity:
+    scope = row.scope
     try:
         data = json.loads(_cipher(key).decrypt(row.ciphertext.encode("ascii")))
         if (not isinstance(data, dict) or set(data) != {
