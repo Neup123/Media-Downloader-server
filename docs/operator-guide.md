@@ -167,3 +167,19 @@ Nextcloud uses the positive preview offer to show the Live tag and recording
 quality selection. Use **Stop recording** in its job controls to keep the
 recorded portion. Recording currently supports public sources. See the
 [recording integration and acceptance notes](streamlink-integration.md).
+
+
+### Wikimedia Commons gallery selection
+
+For exact Commons URLs, the gallery-dl integration identifies itself with
+a descriptive project User-Agent in accordance with
+[Wikimedia's User-Agent policy](https://foundation.wikimedia.org/wiki/Policy:Wikimedia_Foundation_User-Agent_Policy).
+The flat preview and selected-file download both exclude subcategories;
+an ordinary whole-gallery download retains its existing recursion setting.
+Explicit operator options remain available for unselected jobs.
+
+Use a complete file page title (including the extension) or an existing
+category. A rate-limited request is not evidence that a source is absent;
+do not retry repeatedly or circumvent a provider limit. The bounded
+Commons diagnostic checks actual file delivery and remote SHA-256 but
+does not certify every category or the production QA rig.
