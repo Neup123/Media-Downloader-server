@@ -1,0 +1,39 @@
+name: Offline ddddocr dependency candidate
+on:
+  pull_request:
+    paths:
+      - "Dockerfile.ddddocr-candidate"
+      - "scripts/lock_ddddocr_candidate.py"
+      - "scripts/smoke_ddddocr_candidate.py"
+      - ".github/workflows/ddddocr-candidate.yml"
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  qualify:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Resolve binary-wheel candidate and verify reviewed root hash
+        run: docker build -f Dockerfile.ddddocr-candidate -t downloader-ddddocr-candidate:test .
+      - name: Measure and exercise offline model
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir -p ddddocr-evidence
+          docker run --rm --network none --cap-drop ALL --security-opt no-new-privileges:true \
+            --read-only --tmpfs /tmp:rw,size=64m,mode=1777 --memory 512m --cpus 2 \
+            downloader-ddddocr-candidate:test | tee ddddocr-evidence/inference.log
+          docker run --rm --network none --entrypoint cat downloader-ddddocr-candidate:test \
+            /candidate/requirements.resolved.txt > ddddocr-evidence/requirements.resolved.txt
+          docker run --rm --network none --entrypoint du downloader-ddddocr-candidate:test \
+            -sk /opt/ocr > ddddocr-evidence/installed-kib.txt
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: ddddocr-candidate-evidence
+          path: ddddocr-evidence/
+          if-no-files-found: warn

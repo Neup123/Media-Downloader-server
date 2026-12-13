@@ -1,0 +1,20 @@
+# Isolated dependency qualification only. No production service or engine.
+FROM python:3.13-slim-trixie AS wheels
+WORKDIR /candidate
+COPY scripts/lock_ddddocr_candidate.py .
+RUN python -m pip download --only-binary=:all: --dest /wheels ddddocr==1.6.1 \
+    && python lock_ddddocr_candidate.py /wheels > requirements.resolved.txt \
+    && python -m venv /opt/ocr \
+    && /opt/ocr/bin/pip install --no-index --find-links=/wheels --require-hashes -r requirements.resolved.txt \
+    && /opt/ocr/bin/pip check
+
+FROM python:3.13-slim-trixie
+RUN apt-get update && apt-get install -y --no-install-recommends libgomp1 libstdc++6 \
+    && rm -rf /var/lib/apt/lists/* \
+    && groupadd --system --gid 10001 downloader \
+    && useradd --system --uid 10001 --gid downloader --home-dir /tmp downloader
+COPY --from=wheels /opt/ocr /opt/ocr
+COPY --from=wheels /candidate/requirements.resolved.txt /candidate/requirements.resolved.txt
+COPY scripts/smoke_ddddocr_candidate.py /candidate/smoke.py
+USER downloader
+CMD ["/opt/ocr/bin/python", "-B", "/candidate/smoke.py"]
