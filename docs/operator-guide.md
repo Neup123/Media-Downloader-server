@@ -183,3 +183,15 @@ category. A rate-limited request is not evidence that a source is absent;
 do not retry repeatedly or circumvent a provider limit. The bounded
 Commons diagnostic checks actual file delivery and remote SHA-256 but
 does not certify every category or the production QA rig.
+
+
+### Narrow you-get fallback candidate
+
+Only a recognized missing-signature/URL failure for a single YouTube
+video is eligible for one yt-dlp retry. Generic unsupported, authentication,
+rate limits, network errors, playlists and nondefault format/proxy settings
+do not cause this retry. The alternate must be enabled and available.
+The original requested engine remains in history, and verified output
+records the actual producer. A secondary failure gives a fixed safe
+message. A real provider acceptance remains required before enabling
+this candidate in the released path.
