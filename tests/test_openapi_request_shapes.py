@@ -152,11 +152,12 @@ def test_job_response_models_preserve_log_and_state(client, auth_headers):
     assert job.status_code == 202
     expected = {
         "id", "url", "owner_id", "delivery_subfolder", "engine", "output_engine", "status", "pause_capability", "overrides", "progress",
-        "output_files", "log_text", "error", "cancel_requested", "stop_requested", "can_stop",
+        "output_files", "log_text", "error", "failure_reason", "cancel_requested", "stop_requested", "can_stop",
         "created_at", "updated_at", "finished_at",
     }
     assert set(job.json()) == expected
     assert job.json()["output_engine"] is None
+    assert job.json()["failure_reason"] is None
     assert job.json()["stop_requested"] is False and job.json()["can_stop"] is False
     identifier = job.json()["id"]
 
@@ -176,6 +177,7 @@ def test_job_response_models_preserve_log_and_state(client, auth_headers):
     retried = client.post(f"/api/v1/jobs/{identifier}/retry", headers=auth_headers)
     assert retried.status_code == 202
     assert set(retried.json()) == expected
+    assert retried.json()["failure_reason"] is None
 
     batch = client.post("/api/v1/jobs/batch", headers=auth_headers, json={
         "items": [{"url": "https://example.com/other", "engine": "yt-dlp"}],
