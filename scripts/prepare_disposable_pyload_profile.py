@@ -26,6 +26,8 @@ def main():
         ("webui", "develop", False), ("webui", "use_ssl", False),
         ("webui", "trusted_proxies", 0), ("general", "debug_mode", False),
         ("reconnect", "enabled", False), ("proxy", "enabled", False),
+        ("general", "folder_per_package", True),
+        ("download", "chunks", 1),
         ("log", "filelog", False),
     ):
         config.set(section, option, value)
@@ -54,4 +56,9 @@ def main():
 
 
 if __name__ == "__main__":
-    main()
+    try:
+        main()
+    except Exception as exc:
+        # Do not export arbitrary upstream log lines or exception messages.
+        print('PYLOAD_PROFILE_PREPARE_FAILED=' + type(exc).__name__, file=sys.stderr, flush=True)
+        raise SystemExit(1) from None

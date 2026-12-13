@@ -10,7 +10,7 @@ RUN python /tmp/fetch_pyload_candidate.py /pyload-source \
     && /opt/pyload/bin/pyload --version
 
 FROM python:3.13-slim-trixie
-RUN apt-get update && apt-get install --yes --no-install-recommends libcurl4t64 ca-certificates libstdc++6 \
+RUN apt-get update && apt-get install --yes --no-install-recommends libcurl4t64 ca-certificates libstdc++6 iproute2 util-linux \
     && rm -rf /var/lib/apt/lists/* \
     && groupadd --system --gid 10001 downloader \
     && useradd --system --uid 10001 --gid downloader --home-dir /data --shell /usr/sbin/nologin downloader \
