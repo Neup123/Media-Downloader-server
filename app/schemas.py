@@ -348,7 +348,18 @@ class CookieFileMetadata(BaseModel):
 class CookieFileOut(CookieFileMetadata):
     # Absent means untested, never valid. Negative evidence belongs to the
     # exact encrypted generation currently stored, not just its filename.
-    authentication_status: Literal["expired_or_invalid"] | None = None
+    authentication_status: Literal["expired_or_invalid", "valid"] | None = None
+
+
+class CookieTestIn(BaseModel):
+    """Signed gateway supplies owner; URL must belong to selected vault site."""
+    model_config = ConfigDict(extra="forbid")
+    owner_id: str = Field(min_length=1, max_length=255)
+    url: str = Field(min_length=8, max_length=4096)
+
+
+class CookieTestOut(BaseModel):
+    result: Literal["valid", "expired_or_invalid", "inconclusive"]
 
 
 class CookieUploadedOut(CookieFileMetadata):

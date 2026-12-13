@@ -99,3 +99,41 @@ def test_preview_validation_never_echoes_credential_input(client, auth_headers):
                         json={"url": SOURCE, "cookies_file": {"secret": "synthetic-credential"}})
     assert reply.status_code == 422
     assert "synthetic-credential" not in reply.text
+
+
+def test_explicit_cookie_test_needs_protected_source_and_current_generation(client, auth_headers, monkeypatch):
+    filename = name("alice")
+    route = "/api/v1/cookies/" + filename
+    upload(client, auth_headers, route)
+    monkeypatch.setattr("app.main.preflight_source_dns", lambda url: None)
+    calls = []
+    async def probe(url, *, max_entries, offset, timeout_seconds, cookie_file=None):
+        calls.append(cookie_file is not None)
+        assert max_entries == 1 and timeout_seconds == 10
+        if cookie_file is None:
+            raise PreviewError("fixture", "cookie_auth_required")
+        assert cookie_file.read_bytes() == CONTENT
+        return summarize_metadata({"title": "fixture", "formats": []}, 1, 0)
+    monkeypatch.setattr("app.main.inspect_ytdlp", probe)
+    payload = {"owner_id": "alice", "url": SOURCE}
+    assert client.post(route + "/test", headers=auth_headers, json=payload).json() == {"result": "valid"}
+    assert calls == [False, True]
+    assert client.get("/api/v1/cookies", headers=auth_headers).json()[0]["authentication_status"] == "valid"
+    for extra in [{"owner_id": "bob"}, {"url": "https://other.example.test/watch"}, {"url": SOURCE.replace("https:", "http:")}]:
+        assert client.post(route + "/test", headers=auth_headers, json={**payload, **extra}).status_code == 422
+    assert calls == [False, True]
+    upload(client, auth_headers, route)
+    assert "authentication_status" not in client.get("/api/v1/cookies", headers=auth_headers).json()[0]
+    async def public(*args, **kwargs):
+        assert kwargs.get("cookie_file") is None
+        return {}
+    monkeypatch.setattr("app.main.inspect_ytdlp", public)
+    assert client.post(route + "/test", headers=auth_headers, json=payload).json() == {"result": "inconclusive"}
+    assert "authentication_status" not in client.get("/api/v1/cookies", headers=auth_headers).json()[0]
+    async def denied(*args, **kwargs):
+        raise PreviewError("fixture", "cookie_auth_required")
+    monkeypatch.setattr("app.main.inspect_ytdlp", denied)
+    assert client.post(route + "/test", headers=auth_headers, json=payload).json() == {"result": "expired_or_invalid"}
+    monkeypatch.setattr("app.main.inspect_ytdlp", probe)
+    assert client.post(route + "/test", headers=auth_headers, json=payload).json() == {"result": "inconclusive"}
+    assert client.get("/api/v1/cookies", headers=auth_headers).json()[0]["authentication_status"] == "expired_or_invalid"

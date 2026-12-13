@@ -411,6 +411,39 @@ paths:
             application/json:
               schema: { $ref: '#/components/schemas/CookieDeletedOut' }
         '404': { description: Cookie file not found }
+  /cookies/{filename}/test:
+    post:
+      operationId: testSiteCookie
+      summary: Compare a protected HTTPS media link before and after the selected personal cookie
+      tags: [engines]
+      parameters:
+        - name: filename
+          in: path
+          required: true
+          schema: { type: string }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              required: [owner_id, url]
+              properties:
+                owner_id: { type: string, minLength: 1, maxLength: 255 }
+                url: { type: string, minLength: 8, maxLength: 4096 }
+      responses:
+        '200':
+          description: Bounded metadata comparison; valid means observed access for the tested link, not universal account access. No metadata or cookie contents returned.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [result]
+                properties:
+                  result: { type: string, enum: [valid, expired_or_invalid, inconclusive] }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '422': { description: Invalid owner/site selection or HTTPS URL }
   /provided-cookies:
     get:
       operationId: listProvidedCookies
@@ -1239,8 +1272,8 @@ components:
         size_bytes: { type: integer, minimum: 0 }
         authentication_status:
           type: string
-          enum: [expired_or_invalid]
-          description: Present only after typed rejection of the current encrypted generation. Absence means untested, not valid.
+          enum: [expired_or_invalid, valid]
+          description: Evidence for the current encrypted generation only. Negative evidence takes precedence. Valid means successful protected-link comparison, not universal validity. Absence means untested.
     CookieUploadedOut:
       type: object
       required: [filename, size_bytes, stored]
