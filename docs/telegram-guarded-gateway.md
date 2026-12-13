@@ -1,0 +1,76 @@
+# Guarded Telegram connection candidate
+
+Refs #155 and #157. The candidate exposes an authenticated, server-side
+connection API, not an engine admission or public browser API. The
+existing Core key grants full administrator trust. The Nextcloud
+gateway must derive the exact signed user ID itself, require an
+administrator for the explicit null scope, never accept caller-supplied
+owner IDs, and never expose the Core key. No native gateway or UI is
+registered by this slice.
+
+## Run only as an isolated operator candidate
+
+The default production image and normal Compose do not install Telethon
+or enable the API. The separate `telegram-runtime` target installs the
+existing hash-pinned Telethon candidate lock. Combine
+`compose.egress.yaml` and `compose.telegram-candidate.yaml` only in a
+separate test project with a unique volume and loopback port. Supply a
+new candidate API token and Fernet key privately through the approved
+operator configuration; do not reuse production credentials. Example
+command (the environment file is private, not committed):
+
+```sh
+docker compose --env-file /path/to/private-test.env -p telegram-candidate \
+  -f compose.egress.yaml -f compose.telegram-candidate.yaml up --build -d
+```
+
+Set `APP_BIND_ADDRESS=127.0.0.1`, a free non-production `APP_PORT` and
+unique `TELEGRAM_CANDIDATE_DATA_VOLUME` in that private environment.
+The application refuses startup when the opt-in flag is set but the
+key, pinned library, unprivileged user, zero effective/permitted/bounding
+capabilities or no-new-privileges conditions are absent. All three
+private/insecure source and WebDAV exceptions must be off. This is
+defense in depth: the operator must also independently verify the
+actual shared network namespace and its egress rules before live use.
+Do not expose these connection endpoints to the public internet.
+
+## State and credential boundary
+
+The canonical transition table and sole attempt writer remain in
+[the login coordinator](telegram-login-candidate.md). The connection
+view is derived from the exact stored row and the current pending
+attempt, not a second persisted state. `configured` means an own
+encrypted row exists, not a live authorization guarantee. The API
+returns only that boolean and a pending phase, or a fixed transition
+outcome. Shared account coverage is invisible in account-management
+responses. Disconnect serializes with the existing coordinator,
+discards the pending attempt, commits exact-scope deletion, then
+attempts logout of only the removed account session. A false remote
+logout result means local removal succeeded but remote revocation is
+unconfirmed; the owner must review Telegram Settings > Devices.
+Already-running downloads are not covered by this candidate.
+
+All fields containing phone numbers, application hashes, codes and
+passwords are write-only. Validation errors are replaced with a fixed
+response; no original input is echoed. Do not configure request-body
+logging, credential tracing or proxy body capture. Successful
+responses are marked no-store. Never send real credentials to a
+development mock, CI, an issue, a chat or a shared terminal.
+
+## Verification
+
+The default API contract includes the five connection paths, but
+authenticated requests return 404 until explicit candidate opt-in.
+The HTTP regression tests use the real FastAPI app and the existing
+synthetic provider fixture for authentication, scope isolation,
+code/2FA, malformed-input redaction, cancellation and logout.
+The actual candidate image smoke runs without external network and
+with all capabilities dropped. It verifies the real runtime checks,
+default denial and enabled empty-scope status/disconnect API, not
+actual account login, external media, the production egress namespace,
+signed Nextcloud proxy routes or native UI. No registry publication
+or production deployment is part of this workflow.
+
+After the live test, disconnect the new test account, verify its
+session was revoked, then remove only the disposable project and its
+unique volume.

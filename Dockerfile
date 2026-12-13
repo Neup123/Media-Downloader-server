@@ -135,5 +135,12 @@ COPY --from=cobalt-build /cobalt-runtime /opt/cobalt/api
 COPY --from=cobalt-build /cobalt-metadata/.git /opt/cobalt/.git
 COPY --from=cobalt-build /cobalt-source /opt/cobalt/source
 
+# Explicit guarded candidate only; default production stays independent.
+FROM runtime AS telegram-runtime
+USER root
+COPY requirements.telegram-candidate.txt /app/requirements.telegram-candidate.txt
+RUN pip install --no-cache-dir --require-hashes -r /app/requirements.telegram-candidate.txt && pip check
+USER downloader
+
 # Keep regular builds and release workflows independent of the AGPL candidate.
 FROM runtime AS production

@@ -199,3 +199,27 @@ async def run_telegram_candidate(*, url: str, identity: TelegramIdentity,
             partial.unlink(missing_ok=True)
         if output is not None and not complete:
             output.unlink(missing_ok=True)
+
+
+async def revoke_telegram_identity(identity: TelegramIdentity, client_factory=None) -> bool:
+    """Best-effort logout of exactly the supplied, already scoped session.
+
+    Local removal is the caller's separate transaction. No provider
+    diagnostics or account information are returned or logged.
+    """
+    client = None
+    try:
+        async with asyncio.timeout(20):
+            client = (client_factory or _make_client)(identity)
+            await client.connect()
+            if not await client.is_user_authorized():
+                return True
+            return await client.log_out() is True
+    except Exception:
+        return False
+    finally:
+        if client is not None:
+            try:
+                await asyncio.wait_for(client.disconnect(), timeout=5)
+            except Exception:
+                pass

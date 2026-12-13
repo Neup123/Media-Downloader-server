@@ -38,6 +38,111 @@ servers:
 security:
   - ApiKeyAuth: []
 paths:
+  /telegram/connection/status:
+    post:
+      operationId: telegramConnectionStatus
+      summary: Read own Telegram configuration and pending login
+      description: Trusted server-side gateway only. Disabled unless the explicitly guarded Telegram candidate runtime is enabled. Never disclose shared identity or return credential values.
+      tags: [engines]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/TelegramScopeIn' }
+      responses:
+        '200':
+          description: Secret-free connection outcome
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/TelegramConnectionView' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '404': { description: Telegram candidate runtime is disabled }
+        '422': { description: Invalid request or current login challenge }
+        '503': { description: Connection operation unavailable }
+  /telegram/connection/start:
+    post:
+      operationId: telegramConnectionStart
+      summary: Explicitly request a Telegram login challenge
+      description: Trusted server-side gateway only. Disabled unless the explicitly guarded Telegram candidate runtime is enabled. Never disclose shared identity or return credential values.
+      tags: [engines]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/TelegramStartIn' }
+      responses:
+        '200':
+          description: Secret-free connection outcome
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/TelegramPhaseOut' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '404': { description: Telegram candidate runtime is disabled }
+        '422': { description: Invalid request or current login challenge }
+        '503': { description: Connection operation unavailable }
+  /telegram/connection/complete:
+    post:
+      operationId: telegramConnectionComplete
+      summary: Complete the current code or second-factor step
+      description: Trusted server-side gateway only. Disabled unless the explicitly guarded Telegram candidate runtime is enabled. Never disclose shared identity or return credential values.
+      tags: [engines]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/TelegramCompleteIn' }
+      responses:
+        '200':
+          description: Secret-free connection outcome
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/TelegramPhaseOut' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '404': { description: Telegram candidate runtime is disabled }
+        '422': { description: Invalid request or current login challenge }
+        '503': { description: Connection operation unavailable }
+  /telegram/connection/cancel:
+    post:
+      operationId: telegramConnectionCancel
+      summary: Discard this scope's pending login
+      description: Trusted server-side gateway only. Disabled unless the explicitly guarded Telegram candidate runtime is enabled. Never disclose shared identity or return credential values.
+      tags: [engines]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/TelegramScopeIn' }
+      responses:
+        '200':
+          description: Secret-free connection outcome
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/TelegramCancelOut' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '404': { description: Telegram candidate runtime is disabled }
+        '422': { description: Invalid request or current login challenge }
+        '503': { description: Connection operation unavailable }
+  /telegram/connection/disconnect:
+    post:
+      operationId: telegramConnectionDisconnect
+      summary: Remove this scope's saved session and attempt exact-session logout
+      description: Trusted server-side gateway only. Disabled unless the explicitly guarded Telegram candidate runtime is enabled. Never disclose shared identity or return credential values.
+      tags: [engines]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/TelegramScopeIn' }
+      responses:
+        '200':
+          description: Secret-free connection outcome
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/TelegramDisconnectOut' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '404': { description: Telegram candidate runtime is disabled }
+        '422': { description: Invalid request or current login challenge }
+        '503': { description: Connection operation unavailable }
   /cookie-remedy:
     post:
       operationId: cookieRemedy
@@ -1101,6 +1206,60 @@ components:
       in: header
       name: X-API-Key
   schemas:
+    TelegramScopeIn:
+      type: object
+      additionalProperties: false
+      required: [owner_id]
+      properties:
+        owner_id: { type: [string, 'null'], minLength: 1, maxLength: 255, description: Explicit null is the trusted instance administrator scope. }
+    TelegramStartIn:
+      type: object
+      additionalProperties: false
+      required: [owner_id, api_id, api_hash, phone]
+      properties:
+        owner_id: { type: [string, 'null'], minLength: 1, maxLength: 255 }
+        api_id: { type: integer, minimum: 1, maximum: 2147483647 }
+        api_hash: { type: string, format: password, minLength: 32, maxLength: 32, writeOnly: true }
+        phone: { type: string, format: password, minLength: 8, maxLength: 16, writeOnly: true }
+    TelegramCompleteIn:
+      type: object
+      additionalProperties: false
+      required: [owner_id]
+      properties:
+        owner_id: { type: [string, 'null'], minLength: 1, maxLength: 255 }
+        code: { type: [string, 'null'], format: password, minLength: 4, maxLength: 10, writeOnly: true }
+        password: { type: [string, 'null'], format: password, minLength: 1, maxLength: 256, writeOnly: true }
+      oneOf:
+        - required: [code]
+          properties:
+            code: { type: string }
+            password: { type: 'null' }
+        - required: [password]
+          properties:
+            password: { type: string }
+            code: { type: 'null' }
+    TelegramConnectionView:
+      type: object
+      required: [configured, pending]
+      properties:
+        configured: { type: boolean, description: Own encrypted row exists; not a current authorization guarantee. }
+        pending: { type: [string, 'null'], enum: [code_required, password_required, null] }
+    TelegramPhaseOut:
+      type: object
+      required: [phase]
+      properties:
+        phase: { type: string, enum: [code_required, password_required, connected] }
+    TelegramCancelOut:
+      type: object
+      required: [cancelled]
+      properties:
+        cancelled: { type: boolean }
+    TelegramDisconnectOut:
+      type: object
+      required: [removed, remote_revoked]
+      properties:
+        removed: { type: boolean }
+        remote_revoked: { type: [boolean, 'null'], description: Null if no own session existed; false means review Telegram Devices. }
     PreviewEntryOut:
       type: object
       additionalProperties: false
