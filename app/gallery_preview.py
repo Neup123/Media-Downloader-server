@@ -19,6 +19,7 @@ from app.discovery import (
     read_bounded_preview, summarize_metadata, terminate_preview_process,
 )
 
+from app.gallery_transport import commons_cli_options
 from app.gallery_selection import MAX_GALLERY_OFFSET, MAX_GALLERY_PAGE, gallery_url_identity
 
 
@@ -112,7 +113,7 @@ async def inspect_gallery_dl(
     argv = [
         executable, "--config-ignore", "--no-input", "--no-colors",
         "--dump-json", "--range", f"{offset + 1}-{offset + max_entries + 1}",
-        "-o", "extractor.retries=0", "--", url,
+        "-o", "extractor.retries=0", *commons_cli_options(url, flat=True), "--", url,
     ]
     try:
         process = await asyncio.create_subprocess_exec(
