@@ -1,6 +1,6 @@
 """Candidate-only explicit Telegram account connection, scoped to a trusted caller.
 
-No route or production dependency is registered. Never pass codes, passwords
+Never pass codes, passwords
 or pending objects to logs or response serializers.
 """
 from __future__ import annotations
@@ -14,8 +14,9 @@ from enum import StrEnum
 
 from app.adapters.telegram_candidate import (
     TelegramIdentity, _client_from_session, _make_client, validate_api_credentials,
+    revoke_telegram_identity,
 )
-from app.telegram_identity import _scope, store_identity
+from app.telegram_identity import _scope, has_own_identity, remove_identity, select_own_identity, store_identity
 
 
 LOGGER = logging.getLogger(__name__)
@@ -66,13 +67,15 @@ class TelegramLoginCoordinator:
 
     def __init__(self, session_factory, encryption_key, *,
                  new_client=_new_client, resume_client=_make_client,
-                 needs_password=_needs_password, clock=time.monotonic):
+                 needs_password=_needs_password, clock=time.monotonic,
+                 revoker=revoke_telegram_identity):
         self._session_factory = session_factory
         self._key = encryption_key
         self._new_client = new_client
         self._resume_client = resume_client
         self._needs_password = needs_password
         self._clock = clock
+        self._revoker = revoker
         self._pending = {}
         self._recent = {}
         self._lock = asyncio.Lock()
@@ -230,6 +233,46 @@ class TelegramLoginCoordinator:
                 raise
             except Exception:
                 raise LoginError("Telegram could not complete the connection; start again") from None
+
+    async def view(self, owner_id):
+        """Own configuration and current attempt only; never disclose shared coverage."""
+        scope = _scope(owner_id)
+        async with self._lock:
+            self._prune(self._clock())
+            pending = self._pending.get(scope)
+            with self._session_factory() as session:
+                configured = has_own_identity(session, owner_id)
+            return {"configured": configured, "pending": pending.phase if pending else None}
+
+    async def disconnect(self, owner_id):
+        """Commit exact-scope removal, then attempt logout of that session alone."""
+        scope = _scope(owner_id)
+        async with self._lock:
+            self._prune(self._clock())
+            self._pending.pop(scope, None)
+            identity = None
+            try:
+                with self._session_factory() as session:
+                    existed = has_own_identity(session, owner_id)
+                    if existed:
+                        try:
+                            identity = select_own_identity(session, owner_id, self._key)
+                        except ValueError:
+                            # A corrupt envelope must not prevent local removal.
+                            pass
+                        remove_identity(session, owner_id)
+                        session.commit()
+            except Exception:
+                raise LoginError("Could not remove the stored connection") from None
+            if not existed:
+                return {"removed": False, "remote_revoked": None}
+            revoked = False
+            if identity is not None:
+                try:
+                    revoked = await self._revoker(identity) is True
+                except Exception:
+                    pass
+            return {"removed": True, "remote_revoked": revoked}
 
     async def cancel(self, owner_id):
         scope = _scope(owner_id)
