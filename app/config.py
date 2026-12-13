@@ -20,6 +20,8 @@ class Settings:
     # Maximum time spent in a single downloader engine invocation. Long video
     # and playlist jobs can opt into a larger bounded deadline.
     job_timeout_seconds: int = 86400
+    # Explicit disposable acceptance opt-in; production remains off until live verification.
+    you_get_fallback_candidate: bool = False
     # Deployment-only configuration; no job or settings payload can override commands.
     # Operator assertion: use only with the verified candidate guard overlay.
     cobalt_guarded_runtime: bool = False
@@ -51,6 +53,7 @@ class Settings:
             allow_private_webdav_targets=os.getenv("ALLOW_PRIVATE_WEBDAV_TARGETS", "false").lower() == "true",
             allow_insecure_webdav=os.getenv("ALLOW_INSECURE_WEBDAV", "false").lower() == "true",
             job_timeout_seconds=max(60, min(604800, int(os.getenv("JOB_TIMEOUT_SECONDS", "86400")))),
+            you_get_fallback_candidate=os.getenv("YOU_GET_FALLBACK_CANDIDATE", "false").lower() == "true",
             cobalt_guarded_runtime=os.getenv("COBALT_GUARDED_RUNTIME", "false").lower() == "true",
             cobalt_api_url=os.getenv("COBALT_API_URL", "http://127.0.0.1:9000"),
             pyload_api_url=os.getenv("PYLOAD_API_URL", "http://127.0.0.1:8000"),
