@@ -158,7 +158,8 @@ class TorrentManifestOut(BaseModel):
 
 class JobCreate(BaseModel):
     url: str = Field(min_length=8, max_length=4096)
-    engine: EngineSelection = "auto"
+    # Explicit trusted candidate submission only; registry, presets and rules stay unchanged.
+    engine: Literal["auto", *ENGINE_NAMES, "telegram"] = "auto"
     preset_id: str | None = Field(default=None, max_length=36)
     overrides: dict[str, Any] = Field(default_factory=dict)
     owner_id: str | None = Field(default=None, min_length=1, max_length=255, pattern=r"^[^/\\\\\x00-\x1f]+$")
