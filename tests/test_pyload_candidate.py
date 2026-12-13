@@ -63,6 +63,16 @@ class Fixture:
         if route == "delete_packages":
             assert json.loads(request.content) == {"package_ids": [7]}
             self.deleted = self.fault != "cleanup"
+            if self.deleted:
+                folder = self.root / self.label
+                if self.fault == "already-removed":
+                    (folder / "fixture.bin").unlink()
+                    folder.rmdir()
+                elif self.fault == "source-replaced":
+                    (folder / "fixture.bin").rename(self.root / "original.bin")
+                    (folder / "fixture.bin").write_bytes(DATA)
+                elif self.fault == "extra-file":
+                    (folder / "unrelated.bin").write_bytes(b"not owned by handoff")
             return httpx.Response(200, content=b"null", headers={"Content-Type": "application/json"})
         if route in {"get_queue", "get_collector"}:
             return httpx.Response(200, json=[] if self.deleted else [{"pid": 7}])
@@ -97,6 +107,7 @@ def test_single_owned_package_handoff(tmp_path):
     assert fixture.calls.count("push_to_queue") == 1
     assert fixture.calls.count("delete_packages") == 1
     assert not list(work.glob("*.part"))
+    assert not (fixture.root / fixture.label).exists()
     assert not any("pl_fixture" in message or SOURCE in message for message in logs)
 
 
@@ -126,3 +137,31 @@ def test_cancellation_removes_owned_package(tmp_path):
         asyncio.run(run())
     assert fixture.deleted
     assert not list(work.iterdir())
+
+
+def test_daemon_already_removed_source_is_valid(tmp_path):
+    fixture, work, _, run = exercise(tmp_path, "already-removed")
+    assert asyncio.run(run()) == [work / "fixture.bin"]
+    assert not (fixture.root / fixture.label).exists()
+
+
+@pytest.mark.parametrize("fault", ["extra-file", "source-replaced"])
+def test_source_cleanup_refuses_unknown_entries(tmp_path, fault):
+    fixture, work, _, run = exercise(tmp_path, fault)
+    with pytest.raises(EngineFailure):
+        asyncio.run(run())
+    assert fixture.deleted
+    assert not list(work.iterdir())
+    assert (fixture.root / fixture.label / "fixture.bin").read_bytes() == DATA
+    other = fixture.root / fixture.label / "unrelated.bin" if fault == "extra-file" else fixture.root / "original.bin"
+    assert other.is_file()
+
+
+def test_completed_source_cleanup_leaves_other_package_alone(tmp_path):
+    fixture, work, _, run = exercise(tmp_path)
+    foreign = fixture.root / "other-package"
+    foreign.mkdir()
+    (foreign / "other.bin").write_bytes(b"other")
+    assert asyncio.run(run()) == [work / "fixture.bin"]
+    assert (foreign / "other.bin").read_bytes() == b"other"
+    assert not (fixture.root / fixture.label).exists()

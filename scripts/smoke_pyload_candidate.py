@@ -104,6 +104,8 @@ async def verify_package_handoff(root, manager, settings, job_id):
         from app.completion import load_completed_files, save_completed_files
         save_completed_files(paths[0].parent, paths)
         assert load_completed_files(paths[0].parent) == paths
+        assert not list(settings.pyload_shared_root.iterdir()), "Owned source folder remains after handoff"
+        print("ACTUAL_PYLOAD_OWNED_SOURCE_CLEANUP=PASS", flush=True)
         print("ACTUAL_PYLOAD_PACKAGE_SHA256_AND_MANIFEST=PASS", flush=True)
     finally:
         await manager.release("pyload", job_id)
