@@ -92,7 +92,7 @@ jobs:
             )
 
 
-def test_actual_required_workflows_are_unfiltered_for_both_landing_branches():
+def test_actual_required_workflows_are_unfiltered_for_protected_main():
     root = Path(__file__).resolve().parents[1]
     observed = set()
     for filename in ("test.yml", "live-nextcloud-e2e.yml"):
