@@ -42,6 +42,7 @@ type EngineRuleDraft = Omit<EngineRule, 'id'>;
 type DeliveryDraft = {mode: 'local' | 'webdav'; webdav_url: string | null; username: string | null; folder: string; app_password: null};
 type Job = {
   id: string; url: string; engine: Engine; status: string;
+  output_engine?: string | null;
   can_stop?: boolean; stop_requested?: boolean;
   progress: Record<string, unknown>; output_files: { filename: string; size_bytes: number; verified: boolean }[];
   log_text: string; error?: string | null; created_at: string;

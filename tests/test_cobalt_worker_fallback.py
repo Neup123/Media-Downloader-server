@@ -1,7 +1,6 @@
 """Guarded worker orchestration; provider responses are deterministic doubles."""
 import asyncio
 from dataclasses import replace
-from pathlib import Path
 from unittest.mock import AsyncMock
 
 import pytest
@@ -11,7 +10,6 @@ from app.db import EngineSetting, Job, initialize_database, make_engine, make_se
 from app.engine_failures import EngineFailure, EngineFailureKind
 from app.main import job_to_dict
 from app.worker import JobWorker
-from app.engine_registry import ENGINE_DEFAULTS
 
 POST = "https://www.youtube.com/watch?v=abcdefghijk"
 PRIMARY = "Primary fixture failure"
@@ -166,5 +164,35 @@ def test_primary_success_never_runs_cobalt(settings, monkeypatch):
         cobalt.assert_not_awaited()
         result = get_job(sessions, job_id)
         assert result["status"] == "completed" and result["output_engine"] is None
+    finally:
+        db.dispose()
+
+
+def test_failed_release_does_not_publish_success(settings, monkeypatch):
+    db, sessions, worker, job_id = prepare(settings)
+    acquire, release, cobalt, delivered = doubles(monkeypatch, worker)
+    release.side_effect = RuntimeError("private release diagnostic")
+    try:
+        asyncio.run(worker._execute(job_id))
+        delivered.assert_not_awaited()
+        result = get_job(sessions, job_id)
+        assert result["status"] == "failed"
+        assert result["output_engine"] is None
+        assert PRIMARY in result["log_text"]
+        assert "private release diagnostic" not in result["log_text"]
+        assert not load_completed_files(settings.data_dir / "jobs" / job_id)
+    finally:
+        db.dispose()
+
+
+def test_additive_producer_migration_preserves_existing_job(settings):
+    from sqlalchemy import text
+    db, sessions, worker, job_id = prepare(settings)
+    try:
+        with db.begin() as conn:
+            conn.execute(text("ALTER TABLE jobs DROP COLUMN output_engine"))
+        initialize_database(db)
+        result = get_job(sessions, job_id)
+        assert result["engine"] == "yt-dlp" and result["output_engine"] is None
     finally:
         db.dispose()

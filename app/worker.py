@@ -255,32 +255,33 @@ class JobWorker:
             raise primary
         if await is_cancelled():
             raise asyncio.CancelledError
-        acquired = False
         try:
             await self.services.acquire("cobalt", job_id)
-            acquired = True
-            if await is_cancelled():
-                raise asyncio.CancelledError
-            key = self.services.cobalt_authorization(job_id)
-            # A failed primary engine may leave incomplete media. A second
-            # attempt must never mix it with the secondary's verified output.
-            shutil.rmtree(workdir)
-            workdir.mkdir(parents=True, exist_ok=True)
-            await on_log("Trying eligible single-post cobalt fallback")
-            return await run_cobalt_tunnel(
-                url=url, base_url=self.settings.cobalt_api_url,
-                api_key=key, workdir=workdir, on_progress=on_progress,
-                on_log=on_log, is_cancelled=is_cancelled,
-            )
+            try:
+                if await is_cancelled():
+                    raise asyncio.CancelledError
+                key = self.services.cobalt_authorization(job_id)
+                # A failed primary engine may leave incomplete media. A second
+                # attempt must never mix it with the secondary's verified output.
+                shutil.rmtree(workdir)
+                workdir.mkdir(parents=True, exist_ok=True)
+                await on_log("Trying eligible single-post cobalt fallback")
+                return await run_cobalt_tunnel(
+                    url=url, base_url=self.settings.cobalt_api_url,
+                    api_key=key, workdir=workdir, on_progress=on_progress,
+                    on_log=on_log, is_cancelled=is_cancelled,
+                )
+            finally:
+                await self.services.release("cobalt", job_id)
         except asyncio.CancelledError:
             raise
         except Exception:
             # Secondary diagnostics may contain capability URLs or secrets.
+            # A failed release must not turn unconfirmed cleanup into success.
+            if await is_cancelled() or asyncio.current_task().cancelling():
+                raise asyncio.CancelledError from None
             await on_log("Cobalt fallback did not complete; retaining primary failure")
             raise primary from None
-        finally:
-            if acquired:
-                await self.services.release("cobalt", job_id)
 
     async def _execute(self, job_id: str) -> None:
         with self.session_factory() as session:

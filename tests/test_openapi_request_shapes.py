@@ -151,11 +151,12 @@ def test_job_response_models_preserve_log_and_state(client, auth_headers):
     })
     assert job.status_code == 202
     expected = {
-        "id", "url", "owner_id", "delivery_subfolder", "engine", "status", "pause_capability", "overrides", "progress",
+        "id", "url", "owner_id", "delivery_subfolder", "engine", "output_engine", "status", "pause_capability", "overrides", "progress",
         "output_files", "log_text", "error", "cancel_requested", "stop_requested", "can_stop",
         "created_at", "updated_at", "finished_at",
     }
     assert set(job.json()) == expected
+    assert job.json()["output_engine"] is None
     assert job.json()["stop_requested"] is False and job.json()["can_stop"] is False
     identifier = job.json()["id"]
 
