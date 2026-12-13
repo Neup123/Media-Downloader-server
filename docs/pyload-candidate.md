@@ -29,3 +29,29 @@ owner-provisioned profile, actual egress gate, hoster adapter and positive
 authorized provider readback, captcha/manual flow, and per-hoster accounts.
 This harness is intentionally not referenced by production Compose or the
 job-engine registry.
+
+## Isolated package transport candidate
+
+The narrow adapter first creates a unique collector package, reads back its
+identity and folder, queues exactly one file, checks numeric upstream link
+status, copies only a verified regular file from the owned folder, and removes
+only the identified package with queue/collector readback. It rejects missing,
+truncated, expanded, substituted and symlinked outputs. No credentials appear
+in diagnostic callbacks. A cancelled job attempts bounded owned-package cleanup.
+A cleanup failure is not acceptance; an ambiguous collector creation is never
+retried or guessed. Source files remain in the dedicated service storage for
+the candidate's ephemeral profile to reclaim.
+
+The second workflow run uses a network-none namespace. Only lo exists, no
+default route is available, and a fixture address is assigned to lo by the
+short-lived setup process; all capabilities are dropped before the daemon
+starts. This allows the unmodified pinned pyLoad transport to fetch generated
+bytes while keeping its own private-IP restrictions intact. The fixture
+checks real API package creation, completed bytes, SHA-256 manifest and cleanup.
+No external hoster/account, paid service, or production worker is exercised.
+
+State machine: upstream collector (0) -> queue (1) -> terminal success or
+failure, through the pinned upstream API; Core does not add any job states or
+writers. The adapter reuses the existing BackgroundServices lease and
+completion manifest. Its pending/final numeric values mirror the pinned API
+contract, exercised by the isolated runtime, not Core's state enum.

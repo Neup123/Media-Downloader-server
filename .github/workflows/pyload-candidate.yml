@@ -7,6 +7,8 @@ on:
       - scripts/prepare_disposable_pyload_profile.py
       - scripts/smoke_pyload_candidate.py
       - app/background_services.py
+      - app/adapters/pyload_candidate.py
+      - tests/test_pyload_candidate.py
       - requirements.txt
       - .github/workflows/pyload-candidate.yml
   workflow_dispatch:
@@ -22,3 +24,11 @@ jobs:
         run: docker build --file Dockerfile.pyload-candidate --tag downloader-pyload-candidate:test .
       - name: Verify actual loopback lifecycle without network
         run: docker run --rm --network none downloader-pyload-candidate:test
+
+      - name: Verify actual isolated package creation and file handoff
+        run: |
+          docker run --rm --network none --user root --cap-add NET_ADMIN \
+            --entrypoint sh -e PYLOAD_ISOLATED_PACKAGE_SMOKE=1 downloader-pyload-candidate:test \
+            -ec 'test "$(ls /sys/class/net)" = lo; ip address add 192.0.0.9/32 dev lo; \
+            test -z "$(ip route show default)"; exec setpriv --reuid=10001 --regid=10001 --clear-groups \
+            --bounding-set=-all --no-new-privs env HOME=/data USER=downloader LOGNAME=downloader python -u scripts/smoke_pyload_candidate.py'
