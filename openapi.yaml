@@ -1264,6 +1264,12 @@ components:
         output_files: { type: array, items: { type: object, additionalProperties: true } }
         log_text: { type: string }
         error: { type: [string, 'null'] }
+        failure_reason:
+          anyOf:
+            - { type: string, enum: [cookie_auth_required] }
+            - { type: 'null' }
+          default: null
+          description: Safe typed remedy for the current failed attempt; null otherwise or for legacy records.
         cancel_requested: { type: boolean }
         stop_requested: { type: boolean, default: false }
         can_stop: { type: boolean, default: false }

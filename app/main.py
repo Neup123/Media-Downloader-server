@@ -1343,6 +1343,7 @@ def job_to_dict(job: Job) -> dict:
         "output_files": job.output_files or [],
         "log_text": job.log_text,
         "error": job.error,
+        "failure_reason": job.failure_reason if job.status == JobStatus.FAILED else None,
         "cancel_requested": job.cancel_requested,
         "stop_requested": job.stop_requested,
         "can_stop": can_request_stop(job),

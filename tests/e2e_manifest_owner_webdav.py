@@ -85,9 +85,11 @@ def main():
             missing = asyncio.run(submit("admin", "recording-finite.m3u8", None))
             failed = wait_failure(client, missing)
             assert "authentication" in (failed.get("error") or "").lower()
+            assert failed["failure_reason"] == "cookie_auth_required"
             invalid = asyncio.run(submit("bob", "recording-finite.m3u8", names["bob"]))
             failed = wait_failure(client, invalid)
             assert "cookie" in (failed.get("error") or "").lower()
+            assert failed["failure_reason"] == "cookie_auth_required"
             upload("admin", "accepted")
             rows = client.get("/cookies")
             rows.raise_for_status()
@@ -98,6 +100,7 @@ def main():
             for name in ("recording-finite.m3u8", "manifest.mpd"):
                 identifier = asyncio.run(submit("admin", name, names["admin"]))
                 job = wait_for_job(client, identifier, "n-m3u8dl-re", "owner cookie")
+                assert job["failure_reason"] is None
                 manifest = inspect_original_files(identifier)
                 assert len(manifest) == 1 and manifest[0]["media_verified"]
                 verify_remote_files(job, manifest, label="Authenticated manifest")
@@ -111,7 +114,9 @@ def main():
             job = wait_for_job(client, inherited, "n-m3u8dl-re", "administrator cookie")
             verify_remote_files(job, inspect_original_files(inherited), label="Administrator-provided manifest")
             invalid_again = asyncio.run(submit("bob", "recording-finite.m3u8", names["bob"]))
-            assert "cookie" in (wait_failure(client, invalid_again).get("error") or "").lower()
+            failed_again = wait_failure(client, invalid_again)
+            assert "cookie" in (failed_again.get("error") or "").lower()
+            assert failed_again["failure_reason"] == "cookie_auth_required"
             print("Owner cookie precedence, administrator fallback, 401 status, protected HLS/DASH and remote SHA-256 PASS", flush=True)
         finally:
             for identifier in created_jobs:
