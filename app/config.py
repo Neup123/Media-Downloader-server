@@ -24,6 +24,8 @@ class Settings:
     # Operator assertion: use only with the verified candidate guard overlay.
     cobalt_guarded_runtime: bool = False
     cobalt_api_url: str = "http://127.0.0.1:9000"
+    # Test-only: never loaded from environment or exposed through the API.
+    pyload_isolated_candidate_worker: bool = False
     pyload_api_url: str = "http://127.0.0.1:8000"
     pyload_api_key: str | None = None
     pyload_shared_root: Path | None = None

@@ -7,6 +7,9 @@ on:
       - scripts/prepare_disposable_pyload_profile.py
       - scripts/smoke_pyload_candidate.py
       - app/background_services.py
+      - app/engine_gate.py
+      - app/config.py
+      - app/worker.py
       - app/adapters/pyload_candidate.py
       - tests/test_pyload_candidate.py
       - requirements.txt

@@ -15,7 +15,8 @@ from pathlib import Path
 
 import httpx
 
-from app.adapters.pyload_candidate import run_pyload_candidate
+from app.worker import JobWorker
+from app.engine_gate import pyload_candidate_permitted, engine_permitted
 from app.background_services import BackgroundServices
 from app.config import Settings
 from app.db import Job, initialize_database, make_engine, make_session_factory
@@ -54,7 +55,7 @@ async def wait_closed():
             await asyncio.sleep(.1)
 
 
-async def verify_package_handoff(root, manager, settings, job_id):
+async def verify_package_handoff(root, manager, settings, sessions):
     # The fixture IP is assigned to lo by the disposable network-none
     # workflow. Assert actual namespace isolation before any request.
     assert os.geteuid() == 10001
@@ -86,29 +87,47 @@ async def verify_package_handoff(root, manager, settings, job_id):
     server = http.server.ThreadingHTTPServer((address, 0), Handler)
     thread = threading.Thread(target=server.serve_forever, daemon=True)
     thread.start()
-    async def noop(_):
-        pass
-    async def never():
-        return False
-    await manager.acquire("pyload", job_id)
+    worker = JobWorker(sessions, settings)
+    worker.services = manager
     try:
-        async with asyncio.timeout(90):
-            paths = await run_pyload_candidate(
-                url=f"http://{address}:{server.server_port}/fixture.bin",
-                api_url=settings.pyload_api_url, api_key=settings.pyload_api_key,
-                shared_root=settings.pyload_shared_root, workdir=root / "candidate-output",
-                on_progress=noop, on_log=noop, is_cancelled=never,
-            )
-        assert len(paths) == 1 and requests
+        url = f"http://{address}:{server.server_port}/fixture.bin"
+        with sessions() as session:
+            assert pyload_candidate_permitted(session, settings)
+            assert not engine_permitted(session, "pyload"), "Public registry must remain closed"
+            job = Job(engine="pyload", url=url, status="queued")
+            session.add(job)
+            session.commit()
+            job_id = job.id
+        # The real scheduler selects the job and invokes the ordinary worker.
+        task = asyncio.create_task(worker._run_loop())
+        try:
+            async with asyncio.timeout(90):
+                while True:
+                    with sessions() as session:
+                        job = session.get(Job, job_id)
+                        if job.status in ("completed", "failed", "cancelled", "skipped"):
+                            assert job.status == "completed", (job.status, job.error)
+                            records = job.output_files
+                            break
+                    await asyncio.sleep(.2)
+        finally:
+            task.cancel()
+            await asyncio.gather(task, return_exceptions=True)
+            await asyncio.gather(*worker._active, return_exceptions=True)
+        assert len(records) == 1 and records[0]["verified"] and requests
+        destination = Path(records[0]["path"])
+        assert destination.is_relative_to(settings.output_dir)
+        assert hashlib.sha256(destination.read_bytes()).digest() == hashlib.sha256(payload).digest()
+        from app.completion import load_completed_files
+        paths = load_completed_files(root / "jobs" / job_id)
+        assert len(paths) == 1
         assert hashlib.sha256(paths[0].read_bytes()).digest() == hashlib.sha256(payload).digest()
-        from app.completion import load_completed_files, save_completed_files
-        save_completed_files(paths[0].parent, paths)
-        assert load_completed_files(paths[0].parent) == paths
         assert not list(settings.pyload_shared_root.iterdir()), "Owned source folder remains after handoff"
+        assert job_id not in manager.services["pyload"].users
         print("ACTUAL_PYLOAD_OWNED_SOURCE_CLEANUP=PASS", flush=True)
         print("ACTUAL_PYLOAD_PACKAGE_SHA256_AND_MANIFEST=PASS", flush=True)
+        print("ACTUAL_PYLOAD_WORKER_QUEUE_AND_LOCAL_DELIVERY=PASS", flush=True)
     finally:
-        await manager.release("pyload", job_id)
         server.shutdown()
         server.server_close()
         thread.join(timeout=5)
@@ -146,6 +165,7 @@ async def smoke():
                             api_token=secrets.token_urlsafe(32), data_dir=root,
                             output_dir=root / "core-output", max_concurrent_downloads=1,
                             aria2_rpc_port=16800, encryption_key=None, allow_private_targets=False,
+                            pyload_isolated_candidate_worker=os.getenv("PYLOAD_ISOLATED_PACKAGE_SMOKE") == "1",
                             pyload_api_key=key, pyload_shared_root=downloads,
                             pyload_command=json.dumps(command))
         settings.prepare_directories()
@@ -185,7 +205,7 @@ async def smoke():
                 session.commit()
                 ids = [job.id for job in jobs]
             if os.getenv("PYLOAD_ISOLATED_PACKAGE_SMOKE") == "1":
-                await verify_package_handoff(root, manager, settings, ids[0])
+                await verify_package_handoff(root, manager, settings, sessions)
             await asyncio.gather(*(manager.acquire("pyload", job) for job in ids))
             child = manager.services["pyload"].process
             assert manager.services["pyload"].users == set(ids)
