@@ -53,7 +53,7 @@ RUN case "$TARGETARCH" in amd64) arch=x64 ;; arm64) arch=arm64 ;; *) exit 1 ;; e
 FROM node:24-trixie-slim AS cobalt-build
 ARG COBALT_VERSION=11.7.1
 ARG COBALT_SOURCE=a636575b09de1fc55d9b8cd98cac88f5f2f16b42
-RUN apt-get update && apt-get install -y --no-install-recommends git python3 make g++ ffmpeg ca-certificates \
+RUN apt-get update && apt-get install --yes --no-install-recommends git python3 make g++ ffmpeg ca-certificates \
     && rm -rf /var/lib/apt/lists/*
 WORKDIR /upstream-cobalt
 COPY scripts/patch_cobalt_tunnel.py /tmp/patch_cobalt_tunnel.py
