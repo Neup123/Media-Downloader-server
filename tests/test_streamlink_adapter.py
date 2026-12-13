@@ -58,3 +58,54 @@ def test_cancel_wins_even_if_stop_also_requested(tmp_path):
                       is_cancelled=yes, is_stopped=yes)
     with pytest.raises(asyncio.CancelledError):
         asyncio.run(exercise())
+
+
+@pytest.mark.parametrize("outcome", ["success", "failure", "cancel"])
+def test_recording_uses_private_cookie_file_only_during_engine_run(tmp_path, monkeypatch, outcome):
+    from cryptography.fernet import Fernet
+    from app.adapters.streamlink import run_streamlink
+    from app.cookies import store_cookie_file, CookieAuthenticationRejected
+    from app.engine_failures import EngineFailure, EngineFailureKind
+
+    secret = b"# Netscape HTTP Cookie File\n.example.test\tTRUE\t/\tFALSE\t4102444800\tsession\tfixture-secret\n"
+    key = Fernet.generate_key().decode()
+    vault = tmp_path / "cookies"
+    store_cookie_file(vault, "recording.txt", secret, key)
+    work = tmp_path / "job"
+    cookie_paths = []
+
+    async def fake_cli(**kw):
+        argv = kw["argv"]
+        path = Path(argv[argv.index("--http-cookies-file") + 1])
+        cookie_paths.append(path)
+        assert path.read_bytes() == secret
+        assert path.stat().st_mode & 0o777 == 0o600
+        assert work not in path.parents
+        assert "fixture-secret" not in str(argv)
+        assert "--http-cookie" not in argv
+        assert kw["log_cli_output"] is False
+        if outcome == "failure":
+            raise EngineFailure(EngineFailureKind.AUTH_REQUIRED, "fixture rejected")
+        if outcome == "cancel":
+            raise asyncio.CancelledError
+        output = work / "recording.media"
+        output.write_bytes(b"fixture")
+        return [output]
+
+    async def validate(path): return path
+    async def noop(_): pass
+    async def no(): return False
+    monkeypatch.setattr("app.adapters.streamlink.run_cli", fake_cli)
+    monkeypatch.setattr("app.adapters.streamlink.validate_recording", validate)
+    async def exercise():
+        return await run_streamlink(executable="streamlink", url="https://example.test/live",
+            quality="best", workdir=work, on_progress=noop, on_log=noop, is_cancelled=no,
+            is_stopped=no, cookie_dir=vault, cookies_file="recording.txt", encryption_key=key)
+    if outcome == "success":
+        assert asyncio.run(exercise()) == [work / "recording.media"]
+    elif outcome == "failure":
+        with pytest.raises(CookieAuthenticationRejected): asyncio.run(exercise())
+    else:
+        with pytest.raises(asyncio.CancelledError): asyncio.run(exercise())
+    assert len(cookie_paths) == 1 and not cookie_paths[0].exists()
+    assert secret not in (vault / "recording.txt").read_bytes()

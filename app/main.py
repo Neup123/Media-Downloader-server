@@ -303,6 +303,8 @@ def create_app(settings: Settings | None = None, start_worker: bool = True) -> F
         result = {"engine": engine_name, "fields": get_catalog(engine_name)}
         if engine_name == "n-m3u8dl-re":
             result["capabilities"] = ["origin-scoped-cookies-v1"]
+        elif engine_name == "streamlink":
+            result["capabilities"] = ["domain-scoped-cookie-file-v1"]
         return result
 
     @app.get("/api/v1/engines/{engine_name}/settings", response_model=EngineSettingsOut | BackgroundServiceSettingsOut, tags=["engines"])
@@ -976,7 +978,7 @@ def _require_engine(engine_name: str) -> None:
         raise HTTPException(status_code=404, detail="Engine not found")
 
 
-def validate_engine_settings(engine: str, values: dict, partial: bool = False) -> dict:
+def validate_engine_settings(engine: str, values: dict, partial: bool = False, *, job_overrides: bool = False) -> dict:
     if not isinstance(values, dict):
         raise ValueError("Engine settings must be an object")
     if engine not in ENGINE_SETTING_KEYS:
@@ -1021,6 +1023,13 @@ def validate_engine_settings(engine: str, values: dict, partial: bool = False) -
         from app.adapters.streamlink import QUALITY
         if "quality" in values and (not isinstance(values["quality"], str) or not QUALITY.fullmatch(values["quality"])):
             raise ValueError("Invalid Streamlink quality")
+        if "cookies_file" in values:
+            if not job_overrides:
+                raise ValueError("Streamlink cookies are selected per job")
+            name = values["cookies_file"]
+            if (not isinstance(name, str) or len(name) > 512 or "\x00" in name
+                    or (name and (Path(name).name != name or name in {".", ".."} or "\\" in name))):
+                raise ValueError("cookies_file must be a filename inside the service cookies directory")
         return dict(values)
     if engine == "bbdown":
         from app.adapters.bbdown import effective_settings
@@ -1236,7 +1245,7 @@ def build_job(payload: JobCreate, session: Session, config: Settings) -> Job:
         gallery_ids = raw_overrides.pop("gallery_item_ids") if has_gallery_ids else None
         if has_gallery_items and has_gallery_ids:
             raise ValueError("Choose gallery indexes or file identities, not both")
-        job_overrides = validate_engine_settings(engine, raw_overrides, partial=True)
+        job_overrides = validate_engine_settings(engine, raw_overrides, partial=True, job_overrides=True)
         overrides = _merge_settings(preset_settings, job_overrides)
         if has_gallery_items:
             from app.adapters.gallery_dl import _effective_settings

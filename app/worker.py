@@ -426,7 +426,8 @@ class JobWorker:
                         executable="streamlink", url=url, workdir=workdir,
                         quality=overrides.get("quality", global_settings["quality"]),
                         on_progress=on_progress, on_log=on_log, is_cancelled=is_cancelled,
-                        is_stopped=is_stopped,
+                        is_stopped=is_stopped, cookie_dir=cookie_dir,
+                        cookies_file=overrides.get("cookies_file"), encryption_key=self.settings.encryption_key,
                     )
                 elif engine == "bbdown":
                     files = await run_bbdown(
