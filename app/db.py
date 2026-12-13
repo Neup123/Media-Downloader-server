@@ -152,6 +152,14 @@ class EngineRule(Base):
     updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow, onupdate=utcnow, nullable=False)
 
 
+class TelegramCredential(Base):
+    """Encrypted, scope-bound Telegram connection material; no public serialization."""
+    __tablename__ = "telegram_credentials"
+
+    scope: Mapped[str] = mapped_column(String(80), primary_key=True)
+    ciphertext: Mapped[str] = mapped_column(Text, nullable=False)
+
+
 class DeliverySetting(Base):
     __tablename__ = "delivery_settings"
 
