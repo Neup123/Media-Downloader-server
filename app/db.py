@@ -39,6 +39,7 @@ class Job(Base):
     output_files: Mapped[list[dict[str, Any]]] = mapped_column(JSON, nullable=False, default=list)
     log_text: Mapped[str] = mapped_column(Text, nullable=False, default="")
     error: Mapped[str | None] = mapped_column(Text, nullable=True)
+    failure_reason: Mapped[str | None] = mapped_column(String(40), nullable=True)
     cancel_requested: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False)
     stop_requested: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow, nullable=False)
@@ -141,6 +142,8 @@ def initialize_database(engine) -> None:
     columns = {column["name"] for column in inspect(engine).get_columns("jobs")}
     preset_columns = {column["name"] for column in inspect(engine).get_columns("presets")}
     with engine.begin() as connection:
+        if "failure_reason" not in columns:
+            connection.execute(text("ALTER TABLE jobs ADD COLUMN failure_reason VARCHAR(40)"))
         if "output_engine" not in columns:
             connection.execute(text("ALTER TABLE jobs ADD COLUMN output_engine VARCHAR(40)"))
         if "stop_requested" not in columns:

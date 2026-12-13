@@ -13,6 +13,10 @@ if TYPE_CHECKING:
     from app.db import Job
 
 
+class JobFailureReason(StrEnum):
+    COOKIE_AUTH_REQUIRED = "cookie_auth_required"
+
+
 class JobStatus(StrEnum):
     QUEUED = "queued"
     STARTING = "starting"
@@ -72,7 +76,7 @@ class InvalidJobTransition(ValueError):
 
 def transition_job(
     job: Job, status: JobStatus | str, *, progress: dict[str, Any] | None = None,
-    reset: bool = False,
+    reset: bool = False, failure_reason: JobFailureReason | None = None,
 ) -> None:
     """Apply and validate one state transition, keeping progress.state aligned.
 
@@ -89,6 +93,10 @@ def transition_job(
         raise InvalidJobTransition(f"Invalid job transition {current} -> {target}")
     if current in TERMINAL_STATUSES and target == JobStatus.QUEUED and not reset:
         raise InvalidJobTransition("Terminal job reset requires an explicit retry")
+    if failure_reason is not None and (
+        not isinstance(failure_reason, JobFailureReason) or target != JobStatus.FAILED
+    ):
+        raise InvalidJobTransition("Failure reason requires failed status and a typed reason")
     if progress is not None:
         if not isinstance(progress, dict) or (
             progress.get("state", str(target)) != str(target)
@@ -99,6 +107,9 @@ def transition_job(
         next_progress = {**(job.progress or {}), "state": str(target)}
     job.status = str(target)
     job.progress = next_progress
+    # Reasons belong only to the current failed attempt; retries and all
+    # other transitions clear them. Legacy failed rows remain unknown.
+    job.failure_reason = failure_reason.value if failure_reason is not None else None
     if target in TERMINAL_STATUSES:
         from app.db import utcnow
         job.stop_requested = False

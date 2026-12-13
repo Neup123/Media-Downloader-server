@@ -7,6 +7,19 @@ from typing import Literal
 from app.delivery import DeliveryError
 from app.engine_failures import EngineFailure, EngineFailureKind
 from app.security import SourceResolutionError, UnsafeUrlError
+from app.job_states import JobFailureReason
+
+
+def user_failure_reason(
+    error: Exception, *, during_delivery: bool = False,
+    cookie_guidance: Literal["selected", "available"] | None = None,
+) -> JobFailureReason | None:
+    """Only a typed engine auth failure with an actionable cookie remedy."""
+    if (not during_delivery and isinstance(error, EngineFailure)
+            and error.kind == EngineFailureKind.AUTH_REQUIRED
+            and cookie_guidance in {"selected", "available"}):
+        return JobFailureReason.COOKIE_AUTH_REQUIRED
+    return None
 
 
 def user_failure_message(
@@ -38,7 +51,7 @@ def user_failure_message(
     if during_delivery:
         return "The download finished, but the file could not be saved. Check your destination."
     if isinstance(error, EngineFailure):
-        if error.kind == EngineFailureKind.AUTH_REQUIRED:
+        if user_failure_reason(error, cookie_guidance=cookie_guidance) == JobFailureReason.COOKIE_AUTH_REQUIRED:
             if cookie_guidance == "selected":
                 return (
                     "The source requires valid authentication. Check your account and "

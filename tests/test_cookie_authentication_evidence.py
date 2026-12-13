@@ -49,6 +49,10 @@ def run_job(client, settings, monkeypatch, failure, *, engine="yt-dlp", name=NAM
     with factory() as session:
         job = session.get(Job, job_id)
         assert job.status == "failed"
+        expected = "cookie_auth_required" if failure == EngineFailureKind.AUTH_REQUIRED else None
+        assert job.failure_reason == expected
+        from app.main import job_to_dict
+        assert job_to_dict(job)["failure_reason"] == expected
         assert "synthetic-private-value" not in job.log_text
         assert "synthetic-private-value" not in job.error
 

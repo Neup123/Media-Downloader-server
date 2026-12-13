@@ -7,6 +7,7 @@ from urllib.parse import urlsplit
 
 from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
 from app.engine_registry import ENGINE_NAMES
+from app.job_states import JobFailureReason
 from app.background_services import ENGINES as BACKGROUND_SERVICES, ServiceMode, ServiceState
 
 
@@ -251,6 +252,7 @@ class JobOut(BaseModel):
     output_files: list[dict[str, Any]]
     log_text: str
     error: str | None
+    failure_reason: JobFailureReason | None = None
     cancel_requested: bool
     stop_requested: bool = False
     can_stop: bool = False

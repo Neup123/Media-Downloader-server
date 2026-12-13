@@ -32,7 +32,7 @@ from app.redaction import _redact
 from app.engine_registry import ENGINE_DEFAULTS, ENGINE_DESCRIPTIONS, ENGINE_SETTING_KEYS
 from app.engine_gate import disabled_engines, engine_permitted
 from app.cookies import CookieAuthenticationRejected, provided_cookie_for_url
-from app.user_failures import user_failure_message
+from app.user_failures import user_failure_message, user_failure_reason
 from app.security import preflight_source_dns
 
 
@@ -592,7 +592,9 @@ class JobWorker:
                                 append_log(current, "Could not record cookie authentication evidence; retry or replace the cookie.")
                         except SQLAlchemyError:
                             append_log(current, "Could not record cookie authentication evidence; retry or replace the cookie.")
-                    transition_job(current, JobStatus.FAILED)
+                    transition_job(current, JobStatus.FAILED, failure_reason=user_failure_reason(
+                        exc, during_delivery=was_delivering, cookie_guidance=cookie_guidance,
+                    ))
                     if was_delivering and current.output_files:
                         current.progress = {**(current.progress or {}),
                                             "partial_delivery": True,

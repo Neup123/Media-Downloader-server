@@ -145,3 +145,19 @@ def test_skipped_retry_must_be_explicit():
     requeue_job(job, reason="retry")
     assert job.status == "queued"
     assert job.finished_at is None
+
+
+def test_failure_reason_is_typed_and_cleared_on_retry():
+    from app.job_states import JobFailureReason
+    job = make_job("starting")
+    with pytest.raises(InvalidJobTransition):
+        transition_job(job, JobStatus.DOWNLOADING, failure_reason=JobFailureReason.COOKIE_AUTH_REQUIRED)
+    with pytest.raises(InvalidJobTransition):
+        transition_job(job, JobStatus.FAILED, failure_reason="unknown")
+    transition_job(job, JobStatus.FAILED, failure_reason=JobFailureReason.COOKIE_AUTH_REQUIRED)
+    assert job.failure_reason == "cookie_auth_required"
+    requeue_job(job, reason="retry")
+    assert job.failure_reason is None
+    transition_job(job, JobStatus.STARTING)
+    transition_job(job, JobStatus.FAILED)
+    assert job.failure_reason is None
