@@ -16,8 +16,15 @@ from app.schemas import (
     EngineSettingsIn, EnginePolicyIn, JobBatchCreate, JobCreate, MediaPreviewIn, TorrentManifestIn, DirectMetadataIn, PresetInput, CookieRemedyIn, CookieTestIn,
 )
 
+from app.telegram_gateway import ScopeIn, StartIn, CompleteIn
+
 
 OPERATIONS = {
+    ("post", "/telegram/connection/status"): ScopeIn,
+    ("post", "/telegram/connection/start"): StartIn,
+    ("post", "/telegram/connection/complete"): CompleteIn,
+    ("post", "/telegram/connection/cancel"): ScopeIn,
+    ("post", "/telegram/connection/disconnect"): ScopeIn,
     ("post", "/preview"): MediaPreviewIn,
     ("post", "/cookie-remedy"): CookieRemedyIn,
     ("post", "/cookies/{filename}/test"): CookieTestIn,
