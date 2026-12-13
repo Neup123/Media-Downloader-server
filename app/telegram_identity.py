@@ -66,6 +66,12 @@ def select_identity(session: Session, owner_id: str | None,
     return _select_identity(session, owner_id, key, allow_shared=True)
 
 
+def select_own_identity(session: Session, owner_id: str | None,
+                        key: str | None) -> TelegramIdentity | None:
+    """Exact scope lookup for account management; never use shared fallback."""
+    return _select_identity(session, owner_id, key, allow_shared=False)
+
+
 def select_identity_for_url(session: Session, owner_id: str | None,
                             key: str | None, url: str) -> TelegramIdentity | None:
     """Never use an administrator's shared account for another owner's private post.
