@@ -183,3 +183,12 @@ category. A rate-limited request is not evidence that a source is absent;
 do not retry repeatedly or circumvent a provider limit. The bounded
 Commons diagnostic checks actual file delivery and remote SHA-256 but
 does not certify every category or the production QA rig.
+
+The opt-in Commons diagnostic additionally verifies an exact public-domain
+file selected by its opaque identity from a real category. The fixture is
+[Beispiel.jpg](https://commons.wikimedia.org/wiki/File:Beispiel.jpg), listed
+in [German-language image placeholders](https://commons.wikimedia.org/wiki/Category:German-language_image_placeholders).
+It checks the publisher's documented size and SHA-1, the completed JPEG
+signature and independent Nextcloud SHA-256 readback. A changed fixture or
+provider refusal fails the diagnostic; no repeated provider requests are
+triggered by ordinary CI. The original target QA environment is separate.
