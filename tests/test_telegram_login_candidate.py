@@ -214,3 +214,19 @@ def test_storage_failure_revokes_only_new_session(fixture, monkeypatch):
 
     asyncio.run(exercise())
     assert all(client.disconnected for client in provider.clients)
+
+
+def test_rejected_new_account_is_not_saved(fixture):
+    coordinator, factory, provider, now, key = fixture
+    provider.failure = "bot"
+
+    async def exercise():
+        await coordinator.start("alice", 1, API_HASH, PHONE)
+        with pytest.raises(LoginError, match="personal Telegram account"):
+            await coordinator.complete("alice", code=CODE)
+        assert provider.clients[-1].logged_out
+        with factory() as session:
+            assert not has_own_identity(session, "alice")
+
+    asyncio.run(exercise())
+    assert all(client.disconnected for client in provider.clients)
