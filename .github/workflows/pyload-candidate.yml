@@ -6,6 +6,7 @@ on:
       - scripts/fetch_pyload_candidate.py
       - scripts/prepare_disposable_pyload_profile.py
       - scripts/smoke_pyload_candidate.py
+      - scripts/check_pyload_captcha_contract.py
       - app/background_services.py
       - app/engine_gate.py
       - app/config.py
@@ -27,6 +28,12 @@ jobs:
         run: docker build --file Dockerfile.pyload-candidate --tag downloader-pyload-candidate:test .
       - name: Verify actual loopback lifecycle without network
         run: docker run --rm --network none downloader-pyload-candidate:test
+
+      - name: Verify exact upstream CAPTCHA task contract without a network
+        run: |
+          docker run --rm --network none --cap-drop ALL --security-opt no-new-privileges:true \
+            --mount "type=bind,src=$PWD/scripts/check_pyload_captcha_contract.py,dst=/tmp/captcha-contract.py,readonly" \
+            --entrypoint /opt/pyload/bin/python downloader-pyload-candidate:test /tmp/captcha-contract.py
 
       - name: Verify actual isolated package creation and file handoff
         run: |
