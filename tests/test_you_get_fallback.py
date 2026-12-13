@@ -51,7 +51,7 @@ def executable(tmp_path, name, script):
     return str(path)
 
 
-@pytest.mark.parametrize("case", ["success", "cookie", "failed", "disabled", "busy", "missing", "target-settings", "cancelled", "stale-producer", "manifest-failure"])
+@pytest.mark.parametrize("case", ["success", "cookie", "failed", "disabled", "busy", "missing", "target-settings", "cancelled", "stale-producer", "manifest-failure", "generic-unsupported"])
 def test_worker_fallback_contract(client, settings, auth_headers, monkeypatch, tmp_path, case):
     cookie_check = """
 import sys
@@ -63,9 +63,13 @@ assert cookie.parent != Path.cwd()
 from pathlib import Path
 """ + cookie_check + """
 Path('stale.mp4').write_bytes(b'unverified primary bytes')
+""" + ("""
+print('ERROR: unsupported URL')
+raise SystemExit(3)
+""" if case == "generic-unsupported" else """
 from you_get.util import log
 log.wtf('No signatureCipher or url for itag=18', exit_code=3)
-""")
+"""))
     secondary = executable(tmp_path, "secondary", """
 from pathlib import Path
 """ + cookie_check + """
