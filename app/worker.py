@@ -8,7 +8,7 @@ from pathlib import Path
 from typing import Any
 
 from sqlalchemy import select
-from sqlalchemy.exc import SQLAlchemyError, IntegrityError
+from sqlalchemy.exc import SQLAlchemyError
 
 from app.adapters.aria2 import Aria2Rpc
 from app.adapters.gallery_dl import run_gallery_dl
@@ -25,7 +25,7 @@ from app.adapters.bbdown import run_bbdown
 from app.completion import WorkspaceRecoveryState, inspect_workspace_recovery, save_completed_files
 from app.config import Settings
 from app.background_services import BackgroundServices
-from app.db import CookieAuthRejection, EngineSetting, Job, append_log, get_queued_jobs, utcnow
+from app.db import EngineSetting, Job, append_log, get_queued_jobs, record_cookie_auth_rejection, utcnow
 from app.job_states import JobStatus, TERMINAL_STATUSES, ACTIVE_STATUSES, ENGINE_PROGRESS_STATUSES, InvalidJobTransition, transition_job
 from app.delivery import deliver_files
 from app.redaction import _redact
@@ -579,18 +579,7 @@ class JobWorker:
                     if (not was_delivering and cookie_guidance == "selected"
                             and isinstance(exc, CookieAuthenticationRejected)
                             and personal_cookie and exc.source == self.settings.data_dir / "cookies" / personal_cookie):
-                        key = (personal_cookie, exc.fingerprint)
-                        try:
-                            if session.get(CookieAuthRejection, key) is None:
-                                with session.begin_nested():
-                                    session.add(CookieAuthRejection(filename=key[0], fingerprint=key[1]))
-                                    session.flush()
-                        except IntegrityError:
-                            # Simultaneous rejections of the same immutable
-                            # generation are idempotent, not a second state.
-                            if session.get(CookieAuthRejection, key) is None:
-                                append_log(current, "Could not record cookie authentication evidence; retry or replace the cookie.")
-                        except SQLAlchemyError:
+                        if not record_cookie_auth_rejection(session, personal_cookie, exc.fingerprint):
                             append_log(current, "Could not record cookie authentication evidence; retry or replace the cookie.")
                     transition_job(current, JobStatus.FAILED, failure_reason=user_failure_reason(
                         exc, during_delivery=was_delivering, cookie_guidance=cookie_guidance,

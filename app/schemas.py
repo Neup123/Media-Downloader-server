@@ -20,10 +20,14 @@ class MediaPreviewIn(BaseModel):
     max_entries: int = Field(default=50, ge=1, le=100)
     offset: int = Field(default=0, ge=0, le=100_000)
     engine: Literal["yt-dlp", "gallery-dl"] = "yt-dlp"
+    owner_id: str | None = Field(default=None, min_length=1, max_length=255)
+    cookies_file: str | None = Field(default=None, min_length=1, max_length=128)
 
     @model_validator(mode="after")
     def validate_gallery_window(self):
         from app.gallery_selection import MAX_GALLERY_OFFSET
+        if self.cookies_file is not None and (not self.owner_id or self.engine != "yt-dlp"):
+            raise ValueError("Invalid preview cookie selection")
         if self.engine == "gallery-dl" and self.offset > MAX_GALLERY_OFFSET:
             raise ValueError(f"Gallery offset must be at most {MAX_GALLERY_OFFSET}")
         return self

@@ -161,7 +161,7 @@ def test_preview_failure_spec_exposes_exact_vocabulary():
     schema = spec["components"]["schemas"]["PreviewFailure"]
     assert schema["required"] == ["detail", "reason_code"]
     assert schema["properties"]["reason_code"]["enum"] == [
-        "malformed_link", "unsupported_domain", "item_not_found", "not_media", "could_not_check",
+        "malformed_link", "unsupported_domain", "item_not_found", "not_media", "could_not_check", "cookie_auth_required",
     ]
 
 
@@ -315,3 +315,17 @@ def test_real_http_origins_are_classified_without_scraping(local_preview_source,
         asyncio.run(inspect_ytdlp(f"{local_preview_source}{path}"))
     assert str(exc.value) == "yt-dlp metadata inspection failed (exit 1)"
     assert exc.value.reason_code == expected
+
+
+def test_only_dedicated_exact_source_401_is_cookie_requirement():
+    for status, url, dedicated, expected in [
+        (401, SOURCE, True, "cookie_auth_required"),
+        (401, SOURCE, False, "could_not_check"),
+        (401, "https://assets.example/thumbnail.jpg", True, "could_not_check"),
+        (403, SOURCE, True, "could_not_check"),
+        (429, SOURCE, True, "could_not_check"),
+    ]:
+        assert classify_extraction_failure(
+            _source_http_error(status, url), source_url=SOURCE,
+            source_fetched=False, dedicated_claim=dedicated,
+        ) == expected

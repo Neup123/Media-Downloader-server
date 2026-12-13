@@ -124,6 +124,22 @@ def require_real_cookie_directory(directory: Path) -> Path:
     return directory
 
 
+def validate_owner_cookie_selection(owner_id: str | None, url: str, name: str) -> None:
+    """Trusted gateway owner and host match; never accept an arbitrary vault file."""
+    if not owner_id:
+        raise ValueError("Invalid owner selection")
+    prefix = "nc-" + hashlib.sha256(owner_id.encode("utf-8")).hexdigest()[:24] + "-"
+    visible = name[len(prefix):]
+    if (not name.startswith(prefix)
+            or not re.fullmatch(r"[a-zA-Z0-9][A-Za-z0-9._-]{0,95}", visible)
+            or ".." in name or not visible.endswith(".txt")):
+        raise ValueError("Invalid owner selection")
+    host = (urlsplit(url).hostname or "").lower().rstrip(".")
+    domain = visible[:-4].lower()
+    if not domain or not (host == domain or host.endswith("." + domain)):
+        raise ValueError("Invalid owner selection")
+
+
 def cookie_source_path(directory: Path, filename: str) -> Path:
     """Only read a regular, non-symlink file directly inside the real vault."""
     require_real_cookie_directory(directory)

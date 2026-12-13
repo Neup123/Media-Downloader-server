@@ -36,6 +36,7 @@ from app.schemas import BackgroundServiceSettingsOut, CookieRemedyIn, CookieReme
 from app.cookies import (
     store_cookie_file, provided_cookie_dir, provided_hostname, validate_provided_cookie_export,
     require_real_cookie_directory, current_cookie_auth_fingerprint, cookie_source_path, provided_cookie_for_url,
+    validate_owner_cookie_selection, materialize_cookie_file, CookieAuthenticationRejected,
 )
 from app.version import product_version
 from app.discovery import PreviewError, inspect_ytdlp
@@ -44,7 +45,8 @@ from app.direct_metadata import inspect_direct_head
 from app.options_catalog import get_catalog
 from app.engine_registry import ENGINE_SETTING_KEYS
 from app.engine_gate import disabled_engines, engine_permitted, set_engine_enabled
-from app.db import CookieAuthRejection, DeliverySetting, EngineSetting, EngineRule, Preset, Job, make_engine, make_session_factory, initialize_database, append_log, requeue_job, utcnow
+from app.engine_failures import EngineFailure, EngineFailureKind
+from app.db import CookieAuthRejection, DeliverySetting, EngineSetting, EngineRule, Preset, Job, make_engine, make_session_factory, initialize_database, append_log, requeue_job, record_cookie_auth_rejection, utcnow
 from app.job_states import JobStatus, JobFailureReason, TERMINAL_STATUSES, ACTIVE_STATUSES, transition_job
 from app.delivery import DeliveryError, serialize_delivery, set_delivery_settings, encrypt_job_delivery, verify_delivery_destination
 from app.schemas import CookieUploadIn, CookieFileOut, CookieUploadedOut, CookieDeletedOut, DeliverySettingsIn, DeliverySettingsOut, DeliveryTestOut, EngineStatusOut, EngineOptionsOut, EngineSettingsIn, EngineSettingsOut, EngineRuleInput, EngineRuleOrderInput, PresetInput, JobBatchCreate, JobCreate, JobBatchOut, JobOut, MediaPreviewIn, TorrentManifestIn, MediaPreviewOut, TorrentManifestOut, DirectMetadataIn, DirectMetadataOut
@@ -172,8 +174,40 @@ def create_app(settings: Settings | None = None, start_worker: bool = True) -> F
             url = validate_target_url(payload.url, payload.engine, allow_private)
             if not allow_private:
                 await asyncio.to_thread(preflight_source_dns, url)
-            inspect = inspect_gallery_dl if payload.engine == "gallery-dl" else inspect_ytdlp
-            result = await inspect(url, max_entries=payload.max_entries, offset=payload.offset)
+            if payload.engine == "gallery-dl":
+                result = await inspect_gallery_dl(url, max_entries=payload.max_entries, offset=payload.offset)
+            else:
+                source = None
+                if payload.cookies_file is not None:
+                    validate_owner_cookie_selection(payload.owner_id, url, payload.cookies_file)
+                    source = cookie_source_path(config.data_dir / "cookies", payload.cookies_file)
+                elif payload.owner_id is not None:
+                    source = provided_cookie_for_url(config.data_dir, url)
+                if source is None:
+                    result = await inspect_ytdlp(url, max_entries=payload.max_entries, offset=payload.offset)
+                else:
+                    try:
+                        with materialize_cookie_file(source, config.data_dir / "preview", config.encryption_key) as cookie:
+                            try:
+                                result = await inspect_ytdlp(url, max_entries=payload.max_entries,
+                                                            offset=payload.offset, cookie_file=cookie)
+                            except PreviewError as exc:
+                                if exc.reason_code == "cookie_auth_required":
+                                    raise EngineFailure(EngineFailureKind.AUTH_REQUIRED, "Preview authentication rejected") from None
+                                raise
+                    except CookieAuthenticationRejected as exc:
+                        # Only record actual rejection of the selected personal generation.
+                        # Shared credentials are never disclosed, even on failure.
+                        if payload.cookies_file is None:
+                            raise PreviewError("Media preview could not be checked") from None
+                        if record_cookie_auth_rejection(session, payload.cookies_file, exc.fingerprint):
+                            session.commit()
+                        # A concurrent replacement must be allowed to try.
+                        if current_cookie_auth_fingerprint(source) != exc.fingerprint:
+                            raise PreviewError("Media preview could not be checked") from None
+                        raise PreviewError("Source requires valid site cookies", "cookie_auth_required") from None
+                    except EngineFailure:
+                        raise PreviewError("Media preview could not be checked") from None
             if payload.engine != "yt-dlp" or not engine_permitted(session, "bbdown"):
                 result.pop("bbdown_engine", None)
             if (payload.engine == "yt-dlp" and payload.offset == 0
@@ -207,17 +241,7 @@ def create_app(settings: Settings | None = None, start_worker: bool = True) -> F
             if "cookies_file" not in ENGINE_SETTING_KEYS.get(engine, ()):
                 return {"required": False}
             if payload.cookies_file is not None:
-                prefix = "nc-" + hashlib.sha256(payload.owner_id.encode("utf-8")).hexdigest()[:24] + "-"
-                name = payload.cookies_file
-                if not name.startswith(prefix) or not re.fullmatch(r"[a-zA-Z0-9][a-zA-Z0-9._-]{0,95}", name[len(prefix):]) or ".." in name:
-                    raise ValueError("Invalid owner selection")
-                visible = name[len(prefix):]
-                if not visible.endswith(".txt"):
-                    raise ValueError("Invalid owner selection")
-                host = (urlsplit(url).hostname or "").lower().rstrip(".")
-                domain = visible[:-4].lower()
-                if not (host == domain or host.endswith("." + domain)):
-                    raise ValueError("Invalid owner selection")
+                validate_owner_cookie_selection(payload.owner_id, url, payload.cookies_file)
         except (UnsafeUrlError, ValueError):
             raise HTTPException(status_code=422, detail="Invalid cookie remedy request") from None
         if not engine_permitted(session, engine):
