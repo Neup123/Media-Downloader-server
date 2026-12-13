@@ -18,7 +18,7 @@ jobs:
   commons-smoke:
     # Only the explicitly scoped diagnostic topic may run on PR updates.
     # Ordinary CI never probes this external site; after merge use dispatch.
-    if: github.event_name == 'workflow_dispatch' || (github.event.pull_request.head.repo.full_name == github.repository && github.head_ref == 'test/commons-single-file-diagnostic')
+    if: github.event_name == 'workflow_dispatch' || (github.event.pull_request.head.repo.full_name == github.repository && (github.head_ref == 'test/commons-single-file-diagnostic' || github.head_ref == 'fix/commons-gallery-transport'))
     runs-on: ubuntu-latest
     timeout-minutes: 30
     env:
