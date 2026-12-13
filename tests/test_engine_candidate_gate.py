@@ -10,7 +10,7 @@ import pytest
 
 from scripts.engine_candidate_gate import CandidateBlocked, review_candidate
 from scripts.engine_update_diagnostics import (
-    GENERIC_INTERPRETATION, PR_CREATION_PERMISSION_ERROR,
+    GENERIC_INTERPRETATION, LOG_FILES, PR_CREATION_PERMISSION_ERROR,
     blocked_issue_body, diagnostic_excerpt,
 )
 
@@ -135,7 +135,8 @@ def test_blocked_issue_identifies_actions_pr_creation_setting_not_candidate_reje
     assert "can_approve_pull_request_reviews=false" in body
     assert "Settings > Actions > General > Workflow permissions" in body
     assert "no workflow-file permission change" in body
-    assert "never acceptance-tested" in body
+    assert "PR creation follows the candidate acceptance gates" in body
+    assert "never acceptance-tested" not in body
     assert GENERIC_INTERPRETATION not in body
 
 
@@ -180,7 +181,8 @@ def test_workflow_captures_unteeed_gates_and_keeps_credential_masks_out_of_stdou
     for log in ("engine-update-pr.log", "engine-update-fixture-gate.log",
                 "engine-update-install-gate.log", "engine-update-credentials-gate.log",
                 "engine-update-promote-gate.log", "engine-update-release-gate.log"):
-        assert '"' + log + '"' in collector["run"]
+        assert log in LOG_FILES
+    assert collector["run"].strip() == "python -m scripts.engine_update_diagnostics"
     issue = next(s for s in steps if s.get("name") == "Open or refresh blocked-update issue on any red gate")
     assert "blocked_issue_body(summary, url, diagnostics)" in issue["run"]
     assert "failure()" in issue["if"]

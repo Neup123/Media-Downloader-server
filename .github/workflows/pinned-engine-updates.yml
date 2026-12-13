@@ -239,28 +239,7 @@ jobs:
         if: always() && steps.detect.outputs.changed == 'true'
         shell: bash
         run: |
-          python - <<'PY'
-          from pathlib import Path
-          import re
-          files = [
-              "engine-update-detection.log", "debian-engine-detection.log",
-              "debian-engine-policy.log", "engine-update-detect-gate.log",
-              "engine-update-pr.log", "engine-update-policy.log",
-              "engine-update-install-gate.log", "engine-update-tests.log",
-              "engine-update-docker.log", "engine-update-fixture-gate.log",
-              "engine-update-credentials-gate.log", "engine-update-compose.log",
-              "engine-update-webdav.log", "engine-update-promote-gate.log",
-              "engine-update-release-gate.log",
-          ]
-          output = Path("engine-update-diagnostics.txt")
-          with output.open("w", encoding="utf-8") as stream:
-              for name in files:
-                  path = Path(name)
-                  if path.is_file():
-                      content = path.read_text(encoding="utf-8", errors="replace")
-                      content = re.sub(r"(?i)(token|password|authorization)(\s*[:=]\s*)[^\s,;]+", r"\1\2[REDACTED]", content)
-                      stream.write(f"===== {name} =====\n" + content[-25000:] + "\n")
-          PY
+          python -m scripts.engine_update_diagnostics
 
       - uses: actions/upload-artifact@v4
         if: always() && steps.detect.outputs.changed == 'true'
@@ -395,6 +374,22 @@ jobs:
           gh release create "$tag" --target "$merged_sha" --title "$tag" --notes-file engine-update-release.md
 
           } 2>&1 | tee engine-update-release-gate.log
+      # Keep the pre-promotion snapshot as an acceptance prerequisite; refresh
+      # the same redacted diagnostic file after any attempted promotion.
+      - name: Collect final promotion and release diagnostics
+        if: always() && steps.promote.outcome != 'skipped' && steps.detect.outputs.changed == 'true'
+        shell: bash
+        run: python -m scripts.engine_update_diagnostics
+      - uses: actions/upload-artifact@v4
+        if: always() && steps.promote.outcome != 'skipped' && steps.detect.outputs.changed == 'true'
+        with:
+          name: engine-update-promotion-diagnostics
+          path: |
+            engine-update-diagnostics.txt
+            candidate-pr-checks.json
+            engine-update-release.md
+          retention-days: 30
+
       - name: Open or refresh blocked-update issue on any red gate
         if: failure() && steps.detect.outputs.changed == 'true' && inputs.rehearsal_only != true
         shell: bash

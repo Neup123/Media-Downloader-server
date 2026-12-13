@@ -84,3 +84,53 @@ def test_engine_candidate_acceptance_precedes_permission_gated_pr_creation():
     assert "success()" in promotion["if"]
     assert "steps.open_pr.outputs.number" in promotion["run"]
     assert "vars.DOWNLOADER_AUTOMATED_RELEASES_APPROVED == 'true'" in promotion["if"]
+
+
+def test_final_promotion_diagnostics_are_retained_before_blocked_issue():
+    workflow = yaml.safe_load((ROOT / ".github/workflows/pinned-engine-updates.yml").read_text())
+    steps = workflow["jobs"]["candidate-gate"]["steps"]
+    names = [step.get("name") for step in steps]
+    initial = names.index("Collect sanitized diagnostic logs and release manifest")
+    promote = names.index("Merge green candidate (normal branch protection still applies)")
+    release = names.index("Cut a patch release from the tested merged main")
+    final = names.index("Collect final promotion and release diagnostics")
+    blocked = names.index("Open or refresh blocked-update issue on any red gate")
+    upload = next(i for i, step in enumerate(steps)
+                  if step.get("with", {}).get("name") == "engine-update-promotion-diagnostics")
+    assert initial < promote < release < final < upload < blocked
+    assert steps[initial]["run"].strip() == steps[final]["run"].strip()
+    assert steps[final]["if"].startswith("always()")
+    assert "steps.promote.outcome != 'skipped'" in steps[final]["if"]
+    assert steps[upload]["if"] == steps[final]["if"]
+    assert "engine-update-diagnostics.txt" in steps[upload]["with"]["path"]
+
+
+def test_diagnostics_refresh_includes_late_failures_and_redacts_values(tmp_path):
+    from scripts.engine_update_diagnostics import collect_diagnostics, blocked_issue_body
+
+    (tmp_path / "engine-update-tests.log").write_text("tests passed")
+    first = collect_diagnostics(tmp_path)
+    assert "tests passed" in first.read_text()
+    assert "release-gate" not in first.read_text()
+    (tmp_path / "engine-update-promote-gate.log").write_text("merged candidate")
+    (tmp_path / "engine-update-release-gate.log").write_text(
+        "registry readback failed password=fixture-only-value")
+    final = collect_diagnostics(tmp_path).read_text()
+    assert "tests passed" in final
+    assert "merged candidate" in final
+    assert "registry readback failed" in final
+    assert "fixture-only-value" not in final
+    assert "password=[REDACTED]" in final
+    body = blocked_issue_body("fixture", "https://example.invalid/run", final)
+    assert "registry readback failed" in body
+    assert "candidate PR is left unmerged" not in body
+    assert "deployment status is not inferred" in body
+
+
+def test_pr_permission_failure_does_not_claim_candidate_tests_never_ran():
+    from scripts.engine_update_diagnostics import (
+        PR_CREATION_PERMISSION_ERROR, first_pass_interpretation,
+    )
+    message = first_pass_interpretation(PR_CREATION_PERMISSION_ERROR)
+    assert "PR creation follows the candidate acceptance gates" in message
+    assert "never acceptance-tested" not in message
