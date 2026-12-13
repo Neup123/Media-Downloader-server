@@ -227,8 +227,8 @@ async def run_pyload_candidate(*, url: str, api_url: str, api_key: str, shared_r
             owned = False
             if await is_cancelled():
                 raise asyncio.CancelledError
-            complete = True
             await on_log("pyLoad output handoff and package cleanup verified")
+            complete = True
             return [output]
         finally:
             if owned:

@@ -59,11 +59,11 @@ class Fixture:
                 target.unlink()
                 target.symlink_to(self.root / "outside")
                 (self.root / "outside").write_bytes(DATA)
-            return httpx.Response(200, json=None)
+            return httpx.Response(200, content=b"null", headers={"Content-Type": "application/json"})
         if route == "delete_packages":
             assert json.loads(request.content) == {"package_ids": [7]}
             self.deleted = self.fault != "cleanup"
-            return httpx.Response(200, json=None)
+            return httpx.Response(200, content=b"null", headers={"Content-Type": "application/json"})
         if route in {"get_queue", "get_collector"}:
             return httpx.Response(200, json=[] if self.deleted else [{"pid": 7}])
         raise AssertionError(route)
