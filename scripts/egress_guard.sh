@@ -21,9 +21,15 @@ ip6tables -w -I OUTPUT 1 -j DOWNLOADER_EGRESS
 iptables -w -A DOWNLOADER_EGRESS -m conntrack --ctstate ESTABLISHED,RELATED -j ACCEPT
 ip6tables -w -A DOWNLOADER_EGRESS -m conntrack --ctstate ESTABLISHED,RELATED -j ACCEPT
 
-# The Docker embedded DNS resolver is reachable only on port 53.
-iptables -w -A DOWNLOADER_EGRESS -d 127.0.0.11/32 -p udp --dport 53 -j ACCEPT
-iptables -w -A DOWNLOADER_EGRESS -d 127.0.0.11/32 -p tcp --dport 53 -j ACCEPT
+# Docker rewrites the embedded DNS destination port in nat OUTPUT before
+# filter OUTPUT. Match the original tuple, not the rewritten listener port.
+# Keep the current destination restricted to the same resolver IP; no other
+# loopback or private destination is admitted by this exception.
+# https://docs.docker.com/engine/network/firewall-iptables/#match-the-original-ip-and-ports-for-requests
+for protocol in udp tcp; do
+  iptables -w -A DOWNLOADER_EGRESS -d 127.0.0.11/32 -p "$protocol" \
+    -m conntrack --ctdir ORIGINAL --ctorigdst 127.0.0.11 --ctorigdstport 53 -j ACCEPT
+done
 
 # The local health endpoint and loopback-only aria2 JSON-RPC are required.
 iptables -w -A DOWNLOADER_EGRESS -d 127.0.0.1/32 -p tcp --dport 8080 -j ACCEPT

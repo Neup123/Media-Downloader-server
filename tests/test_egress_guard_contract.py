@@ -38,8 +38,11 @@ def test_kernel_rules_cover_metadata_docker_bridge_and_ipv6():
     assert "iptables -w -A DOWNLOADER_EGRESS -m conntrack --ctstate ESTABLISHED,RELATED -j ACCEPT" in rules
     assert "ip6tables -w -A DOWNLOADER_EGRESS -m conntrack --ctstate ESTABLISHED,RELATED -j ACCEPT" in rules
     assert "exec sleep infinity" in rules
-    assert "127.0.0.11/32 -p udp --dport 53" in rules
-    assert "127.0.0.11/32 -p tcp --dport 53" in rules
+    assert "for protocol in udp tcp; do" in rules
+    assert '127.0.0.11/32 -p "$protocol"' in rules
+    assert "--ctdir ORIGINAL --ctorigdst 127.0.0.11 --ctorigdstport 53 -j ACCEPT" in rules
+    assert rules.index("--ctorigdstport 53") < rules.index("for cidr in")
+    assert "-d 127.0.0.11/32 -j ACCEPT" not in rules
 
 
 def test_ci_probes_real_downloader_namespace_and_fails_on_reachable_targets():
@@ -74,3 +77,16 @@ def test_ci_follows_real_http_redirect_into_denied_ip_without_external_site():
     assert "followed redirect into denied IPv4 destination" in scripts
     assert "169.254.169.254 10.0.0.1 192.168.0.1 127.0.0.2" in scripts
     assert scripts.index('[[ "$location" !=') < scripts.index("--location --silent")
+
+
+def test_guard_ci_requires_positive_embedded_dns_over_both_transports():
+    workflow = yaml.safe_load((ROOT / ".github/workflows/egress-guard-e2e.yml").read_text())
+    steps = workflow["jobs"]["kernel-egress"]["steps"]
+    names = [step.get("name") for step in steps]
+    dns = names.index("Verify embedded Docker DNS over UDP and TCP inside the guarded namespace")
+    assert dns < names.index("Verify real kernel restrictions inside the downloader namespace")
+    assert "127.0.0.11" in steps[dns]["run"]
+    assert "socket.SOCK_DGRAM" in steps[dns]["run"]
+    assert "socket.create_connection" in steps[dns]["run"]
+    assert "answer_count > 0" in steps[dns]["run"]
+    assert steps[dns].get("continue-on-error", False) is False
