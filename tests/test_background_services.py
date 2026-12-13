@@ -306,3 +306,19 @@ def test_pyload_requires_provisioned_key(client, settings):
         finally:
             await manager.close()
     asyncio.run(run())
+
+
+def test_custom_pyload_command_accepts_empty_pidfile_argument(client, settings):
+    manager, _ = setup_service(client, settings)
+    argv = ["pyload", "--pidfile", "", "--storagedir", "/tmp/example"]
+    manager.settings = replace(manager.settings, pyload_command=json.dumps(argv))
+    assert manager.command("pyload") == argv
+
+
+@pytest.mark.parametrize("argv", [[], [""], [None], ["pyload", 42],
+                                  ["pyload", "\x00"], ["pyload\x00"]])
+def test_custom_service_command_rejects_invalid_executable_or_arguments(client, settings, argv):
+    manager, _ = setup_service(client, settings)
+    manager.settings = replace(manager.settings, pyload_command=json.dumps(argv))
+    with pytest.raises(ValueError):
+        manager.command("pyload")
