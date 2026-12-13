@@ -1,0 +1,41 @@
+"""Offline local OCR dependency qualification on a generated benign text image."""
+import io
+import json
+from importlib.metadata import version
+import os
+from pathlib import Path
+import resource
+import socket
+import time
+
+assert os.geteuid() == 10001
+assert {name for _, name in socket.if_nameindex()} == {"lo"}
+assert not any(line.split()[1] == "00000000"
+               for line in Path("/proc/net/route").read_text().splitlines()[1:])
+assert version("ddddocr") == "1.6.1"
+
+start = time.monotonic()
+import ddddocr
+from PIL import Image, ImageDraw, ImageFont
+
+image = Image.new("RGB", (192, 64), "white")
+ImageDraw.Draw(image).text((12, 8), "Test123", font=ImageFont.load_default(size=38), fill="black")
+with io.BytesIO() as buf:
+    image.save(buf, format="PNG")
+    fixture = buf.getvalue()
+model = ddddocr.DdddOcr(show_ad=False)
+loaded = time.monotonic()
+result = model.classification(fixture)
+finished = time.monotonic()
+assert isinstance(result, str) and result.strip()
+print(json.dumps({
+    "candidate_version": version("ddddocr"),
+    "python": __import__("platform").python_version(),
+    "model_load_seconds": round(loaded - start, 3),
+    "inference_seconds": round(finished - loaded, 3),
+    "process_peak_rss_kib": resource.getrusage(resource.RUSAGE_SELF).ru_maxrss,
+    "synthetic_text_exact_match": result == "Test123",
+    "external_challenge_tested": False,
+    "production_integration_tested": False,
+}, sort_keys=True), flush=True)
+print("DDDDOCR_OFFLINE_MODEL_INFERENCE=PASS", flush=True)
