@@ -41,7 +41,7 @@ def test_authenticated_service_modes_and_real_child_teardown(settings, auth_head
         assert client.get(path).status_code == 401
         assert client.put(path, json={"settings": {"mode": "always"}}).status_code == 401
         assert client.get(path, headers=auth_headers).json() == {
-            "engine": "cobalt", "settings": {"mode": "off"}, "state": "stopped", "service_error": None,
+            "engine": "cobalt", "settings": {"mode": "off"}, "state": "stopped", "service_error": None, "activation_available": False,
         }
         assert not listening(port)
         for value in (True, None, "enabled", [], {}):
@@ -53,7 +53,7 @@ def test_authenticated_service_modes_and_real_child_teardown(settings, auth_head
         for mode, state in (("on-demand", "stopped"), ("always", "running"), ("on-demand", "stopped"), ("always", "running"), ("off", "stopped")):
             reply = client.put(path, headers=auth_headers, json={"settings": {"mode": mode}})
             assert reply.status_code == 200
-            assert reply.json() == {"engine": "cobalt", "settings": {"mode": mode}, "state": state, "service_error": None}
+            assert reply.json() == {"engine": "cobalt", "settings": {"mode": mode}, "state": state, "service_error": None, "activation_available": False}
             assert listening(port) == (state == "running")
             assert client.get(path, headers=auth_headers).json() == reply.json()
         client.put(path, headers=auth_headers, json={"settings": {"mode": "always"}})
@@ -109,3 +109,22 @@ def test_openapi_service_mode_and_state_are_canonical():
     props = spec["components"]["schemas"]["BackgroundServiceSettingsOut"]["properties"]
     assert props["settings"]["properties"]["mode"]["enum"] == [mode.value for mode in ServiceMode]
     assert props["state"]["enum"] == [state.value for state in ServiceState]
+
+
+def test_activation_available_reports_candidate_installation_not_fixture(settings, auth_headers, monkeypatch):
+    # No actual binaries/processes are needed to verify read-only admission.
+    config = replace(settings, cobalt_guarded_runtime=True, allow_private_targets=False)
+    monkeypatch.setattr("app.background_services.shutil.which", lambda name: "/fixture/node" if name == "node" else None)
+    original_is_file = Path.is_file
+    monkeypatch.setattr(Path, "is_file", lambda path: True if str(path) == "/opt/cobalt/api/src/cobalt.js" else original_is_file(path))
+    for candidate, expected in ((config, True),
+                                (replace(config, cobalt_guarded_runtime=False), False),
+                                (replace(config, allow_private_targets=True), False),
+                                (replace(config, cobalt_command=json.dumps(["fixture"])), False)):
+        with TestClient(create_app(candidate, start_worker=False)) as client:
+            response = client.get("/api/v1/engines/cobalt/settings", headers=auth_headers)
+            assert response.status_code == 200 and response.json()["activation_available"] is expected
+            assert client.get("/api/v1/engines/pyload/settings", headers=auth_headers).json()["activation_available"] is False
+    monkeypatch.setattr("app.background_services.shutil.which", lambda _: None)
+    with TestClient(create_app(config, start_worker=False)) as client:
+        assert client.get("/api/v1/engines/cobalt/settings", headers=auth_headers).json()["activation_available"] is False
