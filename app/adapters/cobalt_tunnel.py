@@ -86,10 +86,13 @@ def _status(response: httpx.Response) -> None:
                             f"cobalt HTTP status {response.status_code}")
 
 
-async def _resolve(client, base, url):
+async def _resolve(client, base, url, api_key):
+    headers = {"Accept": "application/json"}
+    if api_key is not None:
+        headers["Authorization"] = "Api-Key " + api_key
     async with client.stream("POST", base + "/", json={
         "url": url, "alwaysProxy": True, "localProcessing": "disabled",
-    }, headers={"Accept": "application/json"}) as response:
+    }, headers=headers) as response:
         _status(response)
         raw = bytearray()
         async for chunk in response.aiter_bytes(chunk_size=8192):
@@ -119,10 +122,13 @@ async def _resolve(client, base, url):
 
 
 async def run_cobalt_tunnel(*, url: str, base_url: str, workdir: Path,
-                            on_progress, on_log, is_cancelled) -> list[Path]:
+                            on_progress, on_log, is_cancelled, api_key: str | None = None) -> list[Path]:
     if not eligible_single_post(url):
         raise EngineFailure(EngineFailureKind.UNSUPPORTED, "Not an admitted single-post cobalt source")
     base = _base_endpoint(base_url)
+    if api_key is not None and (not isinstance(api_key, str) or not re.fullmatch(
+            r"[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}", api_key)):
+        raise ValueError("Invalid local cobalt API key")
     workdir.mkdir(parents=True, exist_ok=True)
     partial = None
     try:
@@ -130,7 +136,7 @@ async def run_cobalt_tunnel(*, url: str, base_url: str, workdir: Path,
                                      trust_env=False, follow_redirects=False) as client:
             if await is_cancelled():
                 raise asyncio.CancelledError
-            target, name = await _resolve(client, base, url)
+            target, name = await _resolve(client, base, url, api_key)
             destination = workdir / name
             candidate = workdir / (name + ".part")
             if destination.exists() or destination.is_symlink():

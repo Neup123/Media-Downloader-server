@@ -66,3 +66,15 @@ provider fallback, source distribution of all dependencies, or the real
 kernel egress gate. The default job registry remains unchanged. The production
 egress guard remains unchanged in this slice; do not activate this candidate
 in a guarded production deployment until that integration passes separately.
+
+### Local API authentication
+
+The default bundled daemon uses cobalt's native API_KEY_URL=file and
+API_AUTH_REQUIRED=1 contract. Core generates an ephemeral UUID key in a
+private temporary directory for each owned child; readiness verifies that an
+empty authenticated POST reaches link validation while an anonymous POST is
+rejected, without contacting any provider. Only an active lease obtains the
+key. The adapter sends it solely to POST /, never to the media tunnel or
+provider. Stop cleans the file; restart rotates the key. Test-only custom
+command overrides retain the old health contract and are not an authenticated
+production fallback. This does not substitute for kernel network isolation.

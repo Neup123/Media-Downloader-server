@@ -93,6 +93,22 @@ async def smoke():
                 info = response.json()
                 assert info["cobalt"]["version"] == version
                 assert info["git"]["commit"] == commit
+            old_key = manager.services["cobalt"].cobalt_key
+            old_key_path = Path(manager.services["cobalt"].cobalt_key_dir.name) / "keys.json"
+            assert old_key and old_key_path.stat().st_mode & 0o777 == 0o600
+            async with httpx.AsyncClient(timeout=5, trust_env=False) as client:
+                for auth, expected in (
+                    (None, "error.api.auth.key.missing"),
+                    ("Api-Key 00000000-0000-4000-8000-000000000000", "error.api.auth.key.not_found"),
+                    ("Api-Key " + old_key, "error.api.link.missing"),
+                ):
+                    headers = {"Accept": "application/json"}
+                    if auth:
+                        headers["Authorization"] = auth
+                    reply = await client.post("http://127.0.0.1:9000/", json={}, headers=headers)
+                    assert reply.status_code == 400
+                    assert reply.json()["error"]["code"] == expected
+            print("COBALT_NATIVE_API_AUTH=PASS", flush=True)
             process = manager.services["cobalt"].process
             await asyncio.sleep(1)
             rss = next(line for line in Path(f"/proc/{process.pid}/status").read_text().splitlines()
@@ -103,6 +119,7 @@ async def smoke():
             mode = await manager.save_mode("cobalt", {"mode": "on-demand"})
             assert mode["state"] == "stopped" and process.returncode is not None
             await wait_ports(False)
+            assert manager.services["cobalt"].cobalt_key is None and not old_key_path.exists()
             with sessions() as session:
                 jobs = [Job(engine="yt-dlp", url="https://example.org/fixture", status="starting") for _ in range(2)]
                 session.add_all(jobs)
@@ -112,6 +129,9 @@ async def smoke():
             child = manager.services["cobalt"].process
             await wait_ports(True)
             assert manager.services["cobalt"].users == set(ids)
+            new_key = manager.cobalt_authorization(ids[0])
+            assert new_key != old_key and manager.cobalt_authorization(ids[1]) == new_key
+            new_key_path = Path(manager.services["cobalt"].cobalt_key_dir.name) / "keys.json"
             await manager.release("cobalt", ids[0])
             await asyncio.sleep(.4)
             assert child.returncode is None
@@ -121,6 +141,7 @@ async def smoke():
                     await asyncio.sleep(.1)
             assert child.returncode is not None
             await wait_ports(False)
+            assert not new_key_path.exists() and manager.services["cobalt"].cobalt_key is None
             print("ACTUAL_ON_DEMAND_SHARED_AND_REAPED=PASS", flush=True)
             mode = await manager.save_mode("cobalt", {"mode": "off"})
             assert mode["state"] == "stopped"

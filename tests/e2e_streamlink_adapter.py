@@ -10,6 +10,7 @@ import asyncio
 import functools
 import http.server
 import subprocess
+import shutil
 import tempfile
 import threading
 from pathlib import Path
@@ -18,6 +19,13 @@ from app.adapters.streamlink import RECORDING_NAME, run_streamlink
 
 
 class QuietHandler(http.server.SimpleHTTPRequestHandler):
+    def do_GET(self):
+        if self.path.startswith("/protected/"):
+            if self.headers.get("Cookie") != "session=fixture-secret":
+                self.send_error(401, "Fixture authentication required")
+                return
+        super().do_GET()
+
     def log_message(self, *_):
         pass
 
@@ -43,6 +51,35 @@ async def exercise(root: Path, port: int):
         print(f"Streamlink {name} recording parsed and decoded: PASS", flush=True)
     await capture("finite", False)
     await capture("live", True)
+    from cryptography.fernet import Fernet
+    from app.cookies import store_cookie_file
+    import urllib.request
+    import urllib.error
+
+    protected = f"http://127.0.0.1:{port}/protected/finite.m3u8"
+    try:
+        urllib.request.urlopen(protected, timeout=5)
+        raise AssertionError("Fixture must reject requests without the cookie")
+    except urllib.error.HTTPError as error:
+        assert error.code == 401
+    key = Fernet.generate_key().decode()
+    vault = root / "vault"
+    content = (b"# Netscape HTTP Cookie File\n"
+               b"127.0.0.1\tFALSE\t/protected/\tFALSE\t4102444800\tsession\tfixture-secret\n"
+               b".example.test\tTRUE\t/\tFALSE\t4102444800\tunrelated\tnot-for-loopback\n")
+    store_cookie_file(vault, "recording.txt", content, key)
+    result = await asyncio.wait_for(run_streamlink(
+        executable="streamlink", url=protected, quality="best", workdir=root / "authenticated",
+        on_progress=no_op, on_log=no_op, is_cancelled=no, is_stopped=no,
+        cookie_dir=vault, cookies_file="recording.txt", encryption_key=key,
+    ), timeout=60)
+    assert len(result) == 1 and result[0].suffix == ".ts"
+    subprocess.run(["ffmpeg", "-v", "error", "-protocol_whitelist", "file,pipe",
+                    "-i", str(result[0]), "-frames:v", "1", "-f", "null", "-"],
+                   check=True, timeout=15)
+    assert not list(root.glob(".downloader-cookie-*"))
+    assert b"fixture-secret" not in (vault / "recording.txt").read_bytes()
+    print("Streamlink protected HLS: scoped encrypted vault, decoded frame and cleanup PASS", flush=True)
     await exercise_recording_api(root / "api", port)
 
 
@@ -128,6 +165,10 @@ def main():
         playlist = (root / "finite.m3u8").read_text()
         assert "#EXT-X-ENDLIST" in playlist
         (root / "live.m3u8").write_text(playlist.replace("#EXT-X-ENDLIST", ""))
+        protected = root / "protected"
+        protected.mkdir()
+        for path in [root / "finite.m3u8", *root.glob("finite*.ts")]:
+            shutil.copyfile(path, protected / path.name)
         handler = functools.partial(QuietHandler, directory=str(root))
         server = http.server.ThreadingHTTPServer(("127.0.0.1", 0), handler)
         thread = threading.Thread(target=server.serve_forever, daemon=True)

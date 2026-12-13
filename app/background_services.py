@@ -10,11 +10,13 @@ import json
 import logging
 import os
 import signal
+import tempfile
 import time
 from dataclasses import dataclass, field
 from enum import StrEnum
 from pathlib import Path
 from urllib.parse import urlsplit
+from uuid import uuid4
 
 import httpx
 
@@ -67,6 +69,8 @@ class Service:
     reader: asyncio.Task | None = None
     retry_after: float = 0
     applied_mode: ServiceMode = ServiceMode.OFF
+    cobalt_key: str | None = field(default=None, repr=False)
+    cobalt_key_dir: tempfile.TemporaryDirectory | None = field(default=None, repr=False)
 
     def transition(self, target: ServiceState) -> None:
         if not isinstance(target, ServiceState) or target not in SERVICE_TRANSITIONS[self.state]:
@@ -127,6 +131,32 @@ class BackgroundServices:
             raise RuntimeError(f"{name} service requires a loopback HTTP API URL")
         return endpoint.rstrip("/"), parsed.hostname, parsed.port or 80
 
+    def _clear_cobalt_key(self, service):
+        service.cobalt_key = None
+        if service.cobalt_key_dir is not None:
+            service.cobalt_key_dir.cleanup()
+            service.cobalt_key_dir = None
+
+    def _new_cobalt_key(self, service):
+        self._clear_cobalt_key(service)
+        service.cobalt_key_dir = tempfile.TemporaryDirectory(prefix="cobalt-core-auth-")
+        path = Path(service.cobalt_key_dir.name) / "keys.json"
+        service.cobalt_key = str(uuid4())
+        fd = os.open(path, os.O_CREAT | os.O_EXCL | os.O_WRONLY, 0o600)
+        with os.fdopen(fd, "w", encoding="utf-8") as file:
+            json.dump({service.cobalt_key: {"name": "Core local client"}}, file)
+        return path.as_uri()
+
+    def cobalt_authorization(self, job_id):
+        """Only an admitted live service lease may obtain its ephemeral API key."""
+        service = self.services["cobalt"]
+        if (self.closed or self.mode("cobalt") == ServiceMode.OFF
+                or job_id not in service.users or service.state != ServiceState.RUNNING
+                or not service.process or service.process.returncode is not None
+                or not service.cobalt_key):
+            raise RuntimeError("Authenticated cobalt service lease required")
+        return service.cobalt_key
+
     async def ready(self, name):
         base, _, _ = self.endpoint(name)
         headers = {"X-API-Key": self.settings.pyload_api_key} if name == "pyload" else {}
@@ -134,8 +164,25 @@ class BackgroundServices:
         try:
             async with httpx.AsyncClient(timeout=1, trust_env=False) as client:
                 response = await client.get(base + route, headers=headers)
-                return response.is_success
-        except httpx.HTTPError:
+                if not response.is_success:
+                    return False
+                if name != "cobalt" or self.settings.cobalt_command:
+                    return True
+                # GET / is public metadata. The native key loader is
+                # asynchronous; readiness requires a real authenticated POST.
+                # An empty body cannot trigger a provider lookup.
+                key = self.services[name].cobalt_key
+                if not key:
+                    return False
+                good = await client.post(base + "/", json={}, headers={
+                    "Accept": "application/json", "Authorization": "Api-Key " + key,
+                })
+                if good.status_code != 400 or good.json().get("error", {}).get("code") != "error.api.link.missing":
+                    return False
+                denied = await client.post(base + "/", json={}, headers={"Accept": "application/json"})
+                return (denied.status_code == 400
+                        and denied.json().get("error", {}).get("code") == "error.api.auth.key.missing")
+        except (httpx.HTTPError, ValueError, AttributeError):
             return False
 
     def command(self, name):
@@ -205,6 +252,8 @@ class BackgroundServices:
                     # Use the distro ffmpeg installed with Core; no extra binary
                     # fetched by the npm dependency and no inherited proxy.
                     env["FFMPEG_BIN"] = "/usr/bin/ffmpeg"
+                    env["API_KEY_URL"] = self._new_cobalt_key(service)
+                    env["API_AUTH_REQUIRED"] = "1"
             service.process = await asyncio.create_subprocess_exec(
                 *self.command(name), stdout=asyncio.subprocess.PIPE,
                 stderr=asyncio.subprocess.STDOUT, env=env,
@@ -241,6 +290,8 @@ class BackgroundServices:
         service = self.services[name]
         process = service.process
         if not process:
+            if name == "cobalt":
+                self._clear_cobalt_key(service)
             service.transition(ServiceState.STOPPED)
             return
         service.transition(ServiceState.STOPPING)
@@ -267,6 +318,8 @@ class BackgroundServices:
             if service.reader:
                 await asyncio.wait_for(asyncio.shield(service.reader), self.stop_timeout)
             service.process = None
+            if name == "cobalt":
+                self._clear_cobalt_key(service)
             service.transition(ServiceState.STOPPED)
         except Exception as exc:
             service.error = f"Service stop failed: {type(exc).__name__}"
