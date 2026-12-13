@@ -1227,11 +1227,17 @@ components:
       required: [owner_id]
       properties:
         owner_id: { type: [string, 'null'], minLength: 1, maxLength: 255 }
-        code: { type: string, format: password, minLength: 4, maxLength: 10, writeOnly: true }
-        password: { type: string, format: password, minLength: 1, maxLength: 256, writeOnly: true }
+        code: { type: [string, 'null'], format: password, minLength: 4, maxLength: 10, writeOnly: true }
+        password: { type: [string, 'null'], format: password, minLength: 1, maxLength: 256, writeOnly: true }
       oneOf:
         - required: [code]
+          properties:
+            code: { type: string }
+            password: { type: 'null' }
         - required: [password]
+          properties:
+            password: { type: string }
+            code: { type: 'null' }
     TelegramConnectionView:
       type: object
       required: [configured, pending]
