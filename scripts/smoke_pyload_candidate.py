@@ -58,6 +58,8 @@ async def verify_package_handoff(root, manager, settings, job_id):
     # The fixture IP is assigned to lo by the disposable network-none
     # workflow. Assert actual namespace isolation before any request.
     assert os.geteuid() == 10001
+    proc_status = dict(line.split(":", 1) for line in Path("/proc/self/status").read_text().splitlines() if ":" in line)
+    assert all(int(proc_status[name].strip(), 16) == 0 for name in ("CapEff", "CapPrm", "CapBnd"))
     assert set(name for _, name in socket.if_nameindex()) == {"lo"}
     assert all(line.split()[1] != "00000000" for line in Path("/proc/net/route").read_text().splitlines()[1:])
     address = "192.0.0.9"
@@ -123,9 +125,16 @@ async def smoke():
         temp = root / "pyload-cache"
         downloads = root / "pyload-downloads"
         key_file = root / "fixture.key"
-        subprocess.run([INTERPRETER, str(ROOT / "scripts/prepare_disposable_pyload_profile.py"),
-                        str(profile), str(temp), str(downloads), str(key_file)],
-                       check=True, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=60)
+        prepared = subprocess.run([INTERPRETER, str(ROOT / "scripts/prepare_disposable_pyload_profile.py"),
+                                   str(profile), str(temp), str(downloads), str(key_file)],
+                                  stdout=subprocess.DEVNULL, stderr=subprocess.PIPE, text=True, timeout=60)
+        if prepared.returncode:
+            # Print only our explicit class marker, never third-party output.
+            from re import fullmatch
+            for line in prepared.stderr.splitlines():
+                if fullmatch(r"PYLOAD_PROFILE_PREPARE_FAILED=[A-Za-z_][A-Za-z0-9_]*", line):
+                    print(line, flush=True)
+            raise RuntimeError("Disposable pyLoad profile preparation failed")
         key = key_file.read_text()
         key_file.unlink()
         assert key.startswith("pl_")
