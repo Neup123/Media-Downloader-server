@@ -91,7 +91,7 @@ async def _resolve(client, base, url, api_key):
     if api_key is not None:
         headers["Authorization"] = "Api-Key " + api_key
     async with client.stream("POST", base + "/", json={
-        "url": url, "alwaysProxy": True, "localProcessing": "disabled",
+        "url": url, "alwaysProxy": True, "localProcessing": "disabled", "videoQuality": "max",
     }, headers=headers) as response:
         _status(response)
         raw = bytearray()

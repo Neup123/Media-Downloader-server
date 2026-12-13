@@ -53,6 +53,7 @@ const he: Record<string, string> = {
   'Details for ': 'פרטים על ',
   'Download progress for ': 'התקדמות הורדת ',
   'downloaded': 'הורדו',
+  'Downloaded with': 'הורד באמצעות',
   'Delivered files': 'קבצים שהועברו',
   '✓ Verified': '✓ אומת',
   'Not verified': 'לא אומת',

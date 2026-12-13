@@ -6,6 +6,7 @@ export type JobCardData = {
   id: string;
   url: string;
   engine: string;
+  output_engine?: string | null;
   status: string;
   can_stop?: boolean;
   stop_requested?: boolean;
@@ -86,7 +87,9 @@ export function JobCard({job, expanded, onToggle, onAction, locale = 'en'}: Prop
         <button type="button" className="job-card-title" onClick={onToggle}
           aria-expanded={expanded} aria-label={t('Details for ') + jobTitle(job)}>{t(jobTitle(job))}</button>
         <div className="job-card-state" role="status" aria-live="polite" aria-atomic="true" title={job.status === "skipped" ? t("A file already exists at the destination. The existing file was kept.") : undefined}>{progressText}</div>
-        <div className="job-card-meta">{job.engine}
+        <div className="job-card-meta"><bdi>{job.engine}</bdi>
+          {job.output_engine && job.output_engine !== job.engine &&
+            <span> · {t("Downloaded with")} <bdi>{job.output_engine}</bdi></span>}
           {!isTerminalStatus(job.status) && job.progress?.downloaded_bytes !== undefined &&
             <span> · {amount(job.progress.downloaded_bytes)} {t('downloaded')}</span>}
         </div>

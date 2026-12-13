@@ -17,6 +17,8 @@ from app.adapters.you_get import run_you_get
 from app.adapters.svtplay import run_svtplay
 from app.adapters.get_sauce import run_get_sauce
 from app.adapters.yt_dlp import run_ytdlp
+from app.adapters.cobalt_tunnel import eligible_single_post, run_cobalt_tunnel
+from app.engine_failures import EngineFailure, EngineFailureKind
 from app.adapters.streamlink import run_streamlink
 from app.adapters.raw_manifest import run_manifest
 from app.adapters.bbdown import run_bbdown
@@ -237,6 +239,50 @@ class JobWorker:
                     self._last_scheduler_warning = now
                 await asyncio.sleep(1.0)
 
+    async def _cobalt_fallback(self, *, primary, job_id, url, workdir,
+                               global_settings, overrides, on_progress, on_log,
+                               is_cancelled):
+        """One secondary attempt; preserve primary errors and job identity.
+
+        Never downgrade credentials, selections, playlists or custom format
+        contracts. The original engine slot and deadline cover both attempts.
+        """
+        if (primary.kind not in {EngineFailureKind.UNSUPPORTED, EngineFailureKind.NO_OUTPUT}
+                or not eligible_single_post(url)
+                or {**global_settings, **overrides} != ENGINE_DEFAULTS["yt-dlp"]
+                or not self.services.cobalt_candidate_allowed()
+                or self.services.mode("cobalt") == "off"):
+            raise primary
+        if await is_cancelled():
+            raise asyncio.CancelledError
+        try:
+            await self.services.acquire("cobalt", job_id)
+            try:
+                if await is_cancelled():
+                    raise asyncio.CancelledError
+                key = self.services.cobalt_authorization(job_id)
+                # A failed primary engine may leave incomplete media. A second
+                # attempt must never mix it with the secondary's verified output.
+                shutil.rmtree(workdir)
+                workdir.mkdir(parents=True, exist_ok=True)
+                await on_log("Trying eligible single-post cobalt fallback")
+                return await run_cobalt_tunnel(
+                    url=url, base_url=self.settings.cobalt_api_url,
+                    api_key=key, workdir=workdir, on_progress=on_progress,
+                    on_log=on_log, is_cancelled=is_cancelled,
+                )
+            finally:
+                await self.services.release("cobalt", job_id)
+        except asyncio.CancelledError:
+            raise
+        except Exception:
+            # Secondary diagnostics may contain capability URLs or secrets.
+            # A failed release must not turn unconfirmed cleanup into success.
+            if await is_cancelled() or asyncio.current_task().cancelling():
+                raise asyncio.CancelledError from None
+            await on_log("Cobalt fallback did not complete; retaining primary failure")
+            raise primary from None
+
     async def _execute(self, job_id: str) -> None:
         with self.session_factory() as session:
             job = session.get(Job, job_id)
@@ -318,19 +364,23 @@ class JobWorker:
                     current.output_files = [*existing, item]
                     session.commit()
 
+        verified_output = False
+        output_engine = None
         try:
             # A workspace error must pass through the normal FAILED transition.
             workdir = (self.settings.data_dir / "jobs" / job_id).resolve()
             workdir.mkdir(parents=True, exist_ok=True)
             recovery = inspect_workspace_recovery(workdir)
             existing_files = list(recovery.files)
+            verified_output = bool(existing_files)
             if recovery.state != WorkspaceRecoveryState.VERIFIED_COMPLETION:
                 # The only durable authority to preserve previous delivery
                 # records is a verified complete-download manifest.
                 with self.session_factory() as session:
                     current = session.get(Job, job_id)
-                    if current and current.output_files:
+                    if current and (current.output_files or current.output_engine):
                         current.output_files = []
+                        current.output_engine = None
                         append_log(
                             current,
                             "Cleared prior delivery records: no verified completed-download manifest survived recovery",
@@ -371,13 +421,21 @@ class JobWorker:
                     await on_log(f"Recovery verified {len(existing_files)} completed output file(s); skipping another download")
                     files = existing_files
                 elif engine == "yt-dlp":
-                    files = await run_ytdlp(
-                        executable="yt-dlp", url=url, workdir=workdir,
-                        global_settings=global_settings, overrides=overrides,
-                        cookie_dir=cookie_dir,
-                        encryption_key=self.settings.encryption_key,
-                        on_progress=on_progress, on_log=on_log, is_cancelled=is_cancelled,
-                    )
+                    try:
+                        files = await run_ytdlp(
+                            executable="yt-dlp", url=url, workdir=workdir,
+                            global_settings=global_settings, overrides=overrides,
+                            cookie_dir=cookie_dir,
+                            encryption_key=self.settings.encryption_key,
+                            on_progress=on_progress, on_log=on_log, is_cancelled=is_cancelled,
+                        )
+                    except EngineFailure as primary:
+                        files = await self._cobalt_fallback(
+                            primary=primary, job_id=job_id, url=url, workdir=workdir,
+                            global_settings=global_settings, overrides=overrides,
+                            on_progress=on_progress, on_log=on_log, is_cancelled=is_cancelled,
+                        )
+                        output_engine = "cobalt"
                 elif engine == "gallery-dl":
                     files = await run_gallery_dl(
                         executable="gallery-dl", url=url, workdir=workdir,
@@ -447,7 +505,15 @@ class JobWorker:
             if await is_cancelled():
                 raise asyncio.CancelledError
             if not existing_files:
+                # Commit attribution before publishing the durable manifest.
+                # Recovery clears it if no valid manifest survived a crash.
+                with self.session_factory() as session:
+                    current = session.get(Job, job_id)
+                    if current:
+                        current.output_engine = output_engine
+                        session.commit()
                 save_completed_files(workdir, files)
+                verified_output = True
             with self.session_factory() as session:
                 current = session.get(Job, job_id)
                 if current:
@@ -477,6 +543,8 @@ class JobWorker:
             with self.session_factory() as session:
                 current = session.get(Job, job_id)
                 if current:
+                    if not verified_output:
+                        current.output_engine = None
                     if self._stopping:
                         transition_job(current, JobStatus.QUEUED)
                         current.cancel_requested = False
@@ -502,6 +570,8 @@ class JobWorker:
             with self.session_factory() as session:
                 current = session.get(Job, job_id)
                 if current:
+                    if not verified_output:
+                        current.output_engine = None
                     was_delivering = current.status == JobStatus.DELIVERING
                     # Only actual typed rejection from materialization of the
                     # original personal selection is evidence. Never invalidate
