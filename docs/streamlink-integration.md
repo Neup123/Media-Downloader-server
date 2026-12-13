@@ -1,14 +1,12 @@
 # Streamlink recording adapter integration (#160)
 
-Current implementation is a one-shot recording adapter with explicit standalone
-API admission controlled by the existing engine policy (disabled by default).
-Native Nextcloud submission remains separate work. The dependency is pinned to Streamlink 8.6.3; see
+Streamlink records live streams as a one-shot process. Core requires explicit
+recording submission and the administrator's engine policy is off by default.
+The dependency is pinned to Streamlink 8.6.3. See
 https://pypi.org/project/streamlink/8.6.3/ and
-https://streamlink.github.io/cli.html. Uses the maintained CLI, not a custom
-HLS extractor. The adapter disables local config, plugin cache/sideloading,
-web browser and ambient HTTP proxy configuration. No credentials are accepted
-in this slice. For later vault integration prefer the documented domain-scoped
-Netscape cookie-file option rather than transmitting every cookie to every host.
+https://streamlink.github.io/cli.html. The adapter uses the maintained CLI
+and disables local config, plugin cache and sideloading, the web browser, and
+ambient HTTP proxy configuration. The current adapter handles public streams.
 
 ## Provider offer boundary
 
@@ -19,12 +17,12 @@ video/live URL whose extractor identity and live flags agree. Disabled policy,
 unknown metadata, VOD, playlist, mismatched extractor, HTTP, credentials,
 nonstandard ports and look-alike hostnames never receive the offer.
 
-This is a presentation hint after the existing bounded preview, not a second
-network probe and not a promise that the source will still be live when a job
-starts. The explicit engine selection and graceful Stop path are unchanged.
-Exact Twitch/YouTube page shapes may be submitted with an owner and normal
-delivery settings; arbitrary URLs remain standalone-only. Provider
-authentication and native Nextcloud controls remain separate acceptance gates.
+Nextcloud consumes the offer from the bounded preview and shows the Live tag and
+recording quality choices before submitting an owner-scoped job. Supported
+Twitch and YouTube page URLs can use owner delivery settings. Standalone
+submission also accepts other Streamlink URLs allowed by Core policy. The
+offer reflects the live metadata at preview time. See
+[Nextcloud #294](https://github.com/Neup123/downloader-server-nextcloud/pull/294).
 
 Local CLI lifecycle (shared `app/adapters/common_cli.py`):
 
@@ -36,9 +34,9 @@ Local CLI lifecycle (shared `app/adapters/common_cli.py`):
 | Stop timeout / other error | Terminate and fail | No delivery |
 
 The worker owns the durable Stop request and existing job transitions; the
-adapter does not write job state. Stop applies to standalone and owner-scoped
-recordings through the same conditional writer. Native Nextcloud controls and
-provider requirements remain gated. The adapter parses the local recording
+adapter returns only validated media. Stop applies to standalone and owner-scoped
+recordings through the same conditional writer. Nextcloud exposes Stop from the
+header, Library and Dashboard. The adapter parses the local recording
 with bounded FFprobe and returns a filename matching its detected container.
 
 ## Acceptance and installation
@@ -49,16 +47,27 @@ built image with no external network: generate a legal HLS fixture, serve it
 over loopback, record a finite playlist, request graceful Stop on an ongoing
 playlist, and decode a video frame from both. The unit suite checks the fixed
 CLI, quality restrictions and Stop/Cancel/error semantics. This adapter test alone does not verify destination WebDAV. The disposable
-WebDAV workflow additionally runs the real standalone browser Stop scenario
-and a finite HLS recording that must end without Stop, decode a frame, cover
-the eight-second synthetic fixture, and match the durable local manifest to
-streaming remote size/SHA-256. It restores the prior engine policy. No external
-provider, credentials, native Nextcloud UI or target egress is tested. Those are separate release criteria under #160/#155/#156/#72.
+WebDAV workflow additionally runs the standalone browser Stop scenario and an
+eight-second synthetic HLS recording that ends naturally. It decodes a frame,
+stops the source, restarts Core and verifies the local manifest and remote
+size/SHA-256 through re-delivery.
+[Core main WebDAV run](https://github.com/Neup123/Media-Downloader-server/actions/runs/49070363496).
+
+A Coolify test deployment verified public YouTube Live preview, recording,
+graceful Stop and a decodable partial file.
+[Core #160 test evidence](https://github.com/Neup123/Media-Downloader-server/issues/160#issuecomment-7644135451).
+Installed disposable Nextcloud browser acceptance exercised the Live tag,
+quality selection, Stop and finalizing UI with synthetic API responses.
+[Nextcloud #294](https://github.com/Neup123/downloader-server-nextcloud/pull/294).
+
+Open acceptance items include natural completion on an external provider,
+the missing-credential hint for an authentication-requiring plugin and
+production-target egress. See [Core #160](https://github.com/Neup123/Media-Downloader-server/issues/160)
+and [Core #72](https://github.com/Neup123/Media-Downloader-server/issues/72).
 
 ## Operator use
 
 Explicit recording jobs can be enabled by an administrator. Stop finalizes
 playable bytes and proceeds through verified delivery; Cancel discards
-unverified output. The installed binary alone is not evidence that an engine
-is enabled or a public provider recording succeeds. Native controls still must
-consume the bounded preview offer without duplicating the engine.
+unverified output. Enable the engine policy before checking for a Nextcloud
+recording offer. Use the verified terminal job output to confirm delivery.

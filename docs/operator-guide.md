@@ -134,9 +134,8 @@ existing file; `stop_requested` means the request was accepted, not that
 delivery succeeded. Wait for verified terminal output. Cancel discards the
 current recording instead. An interruption after Stop never silently
 restarts a new recording; only verified completed manifests can be delivered.
-The existing timeout still applies. Explicit retry is a new recording, not
-continuation. Credentials and native Nextcloud controls are not enabled by
-this slice. When policy is enabled, the existing preview endpoint adds
+The existing timeout still applies. An explicit retry starts a new recording.
+When policy is enabled, the preview endpoint adds
 `recording_engine: streamlink` only after a Twitch/YouTube page shape,
 extractor identity and positive live metadata all agree. This is a client hint,
 not proof that the provider will accept the eventual recording. VODs,
@@ -157,3 +156,7 @@ successful alternate producer appears separately as `output_engine`. The
 worker never retries authentication, rate-limit, network or unknown failures
 through a different engine. If both attempts fail, the public error identifies
 the two-stage failure without exposing provider diagnostics.
+Nextcloud uses the positive preview offer to show the Live tag and recording
+quality selection. Use **Stop recording** in its job controls to keep the
+recorded portion. Recording currently supports public sources. See the
+[recording integration and acceptance notes](streamlink-integration.md).

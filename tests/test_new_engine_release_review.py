@@ -128,6 +128,18 @@ def test_misflagged_beta_skipped_and_highest_stable_selected_across_pages(monkey
     assert all("/releases?per_page=3&page=" in u for u in calls)
 
 
+def test_bare_legacy_prerelease_tag_is_skipped_but_unknown_scheme_still_fails_closed():
+    docker = "ARG BBDOWN_VERSION=1.5.0\n"
+    releases = [github_release("1.6.3"), github_release("rc3")]
+    row = check_engine("BBDown", "", docker, lambda _: releases)
+    assert row["candidate"] == "1.6.3" and row["review_required"]
+
+    rows = [github_release("1.6.3"), github_release("future-channel")]
+    failed = next(r for r in plan("", docker, lambda _: rows)
+                  if r["engine"] == "BBDown")
+    assert failed["outcome"] == "discovery_failed"
+
+
 @pytest.mark.parametrize("rows", [[], [github_release("v0.6.0-beta"), github_release("v0.5.1-beta")]])
 def test_empty_or_beta_only_github_listing_is_not_discovery_failure(rows):
     row = check_engine("N_m3u8DL-RE", "", "ARG N_M3U8DL_RE_VERSION=v0.5.1-beta\n", lambda _: rows)
