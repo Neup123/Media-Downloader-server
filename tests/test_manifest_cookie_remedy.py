@@ -120,3 +120,24 @@ def test_general_link_only_matches_actual_auto_route(client, auth_headers):
     assert client.put("/api/v1/engines/yt-dlp/policy", headers=auth_headers,
                       json={"enabled": False}).status_code == 200
     assert not check(client, auth_headers, url=url)
+
+
+def test_recording_remedy_only_for_admitted_live_source(client, auth_headers):
+    url = "https://www.twitch.tv/fixture"
+    assert client.put("/api/v1/engines/streamlink/policy", headers=auth_headers,
+                      json={"enabled": True}).status_code == 200
+    seed(client, url=url, engine="streamlink")
+    payload = {"url": url, "owner_id": "alice", "engine": "streamlink"}
+    def remedy(**extra):
+        response = client.post("/api/v1/cookie-remedy", headers=auth_headers, json={**payload, **extra})
+        assert response.status_code == 200
+        return response.json()["required"]
+    assert remedy()
+    assert not remedy(owner_id="bob")
+    assert not remedy(url="https://www.twitch.tv/other")
+    assert not remedy(engine="yt-dlp")
+    seed(client, url="https://example.test/recording", engine="streamlink")
+    assert not remedy(url="https://example.test/recording")
+    assert client.put("/api/v1/engines/streamlink/policy", headers=auth_headers,
+                      json={"enabled": False}).status_code == 200
+    assert not remedy()

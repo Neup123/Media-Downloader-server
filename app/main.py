@@ -258,6 +258,8 @@ def create_app(settings: Settings | None = None, start_worker: bool = True) -> F
             engine = _resolve_job_engine(url, payload.engine, session, None)
             if engine == "n-m3u8dl-re" and not is_manifest_url(url):
                 return {"required": False}
+            if engine == "streamlink" and not live_page_provider(url):
+                return {"required": False}
             if "cookies_file" not in ENGINE_SETTING_KEYS.get(engine, ()):
                 return {"required": False}
             if payload.cookies_file is not None:

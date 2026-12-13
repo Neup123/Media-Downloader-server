@@ -55,7 +55,7 @@ paths:
                 owner_id: { type: string, minLength: 1, maxLength: 255 }
                 url: { type: string, minLength: 8, maxLength: 4096 }
                 cookies_file: { type: [string, 'null'], minLength: 1, maxLength: 128, default: null }
-                engine: { type: string, enum: [auto, n-m3u8dl-re], default: auto }
+                engine: { type: string, enum: [auto, n-m3u8dl-re, streamlink, yt-dlp], default: auto }
       responses:
         '200':
           description: A read-only boolean; false is not a guarantee of downloadability or valid authentication. No provisioning details are exposed.
