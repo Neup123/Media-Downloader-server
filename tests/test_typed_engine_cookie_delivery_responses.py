@@ -79,8 +79,6 @@ def test_all_documented_response_models_match_runtime_openapi(client):
     models = {
         ("/engines", "get"): "EngineStatusOut",
         ("/engines/{engine_name}/options", "get"): "EngineOptionsOut",
-        ("/engines/{engine_name}/settings", "get"): "EngineSettingsOut",
-        ("/engines/{engine_name}/settings", "put"): "EngineSettingsOut",
         ("/cookies", "get"): "CookieFileOut",
         ("/cookies/{filename}", "put"): "CookieUploadedOut",
         ("/cookies/{filename}", "delete"): "CookieDeletedOut",
@@ -95,6 +93,22 @@ def test_all_documented_response_models_match_runtime_openapi(client):
         actual = runtime["paths"]["/api/v1" + path][method]["responses"]["200"]
         actual_ref = actual["content"]["application/json"]["schema"]
         assert actual_ref.get("$ref", actual_ref.get("items", {}).get("$ref")) == f"#/components/schemas/{model}"
+    # Both service-specific and existing job-engine settings remain typed.
+    # Require the exact union on GET and PUT in documented and generated schemas,
+    # rather than ignoring either response shape.
+    expected = {
+        "#/components/schemas/EngineSettingsOut",
+        "#/components/schemas/BackgroundServiceSettingsOut",
+    }
+    path = "/engines/{engine_name}/settings"
+    for method in ("get", "put"):
+        for spec, prefix in ((documented, ""), (runtime, "/api/v1")):
+            operation = spec["paths"][prefix + path][method]
+            schema = operation["responses"]["200"]["content"]["application/json"]["schema"]
+            variants = schema["anyOf"]
+            assert len(variants) == 2
+            assert {variant["$ref"] for variant in variants} == expected
+        assert "401" in documented["paths"][path][method]["responses"]
     assert {"EngineStatusOut", "CookieDeletedOut", "DeliverySettingsOut"} <= set(
         documented["components"]["schemas"]
     )

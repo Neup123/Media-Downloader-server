@@ -22,6 +22,7 @@ from app.adapters.raw_manifest import run_manifest
 from app.adapters.bbdown import run_bbdown
 from app.completion import WorkspaceRecoveryState, inspect_workspace_recovery, save_completed_files
 from app.config import Settings
+from app.background_services import BackgroundServices
 from app.db import CookieAuthRejection, EngineSetting, Job, append_log, get_queued_jobs, utcnow
 from app.job_states import JobStatus, TERMINAL_STATUSES, ACTIVE_STATUSES, ENGINE_PROGRESS_STATUSES, InvalidJobTransition, transition_job
 from app.delivery import deliver_files
@@ -47,6 +48,8 @@ class JobWorker:
         self.session_factory = session_factory
         self.settings = settings
         self.aria2: Aria2Rpc | None = None
+        self.services = BackgroundServices(session_factory, settings)
+        self._service_task: asyncio.Task | None = None
         self._task: asyncio.Task | None = None
         self._active: set[asyncio.Task] = set()
         # Explicit identity mapping: names are diagnostic only, never an
@@ -107,7 +110,10 @@ class JobWorker:
         self._scheduler_consecutive_errors = 0
         self._last_scheduler_success = None
         self._last_scheduler_warning = None
+        if self.services.closed:
+            self.services = BackgroundServices(self.session_factory, self.settings)
         self._task = asyncio.create_task(self._run_loop(), name="downloader-job-worker")
+        self._service_task = asyncio.create_task(self.services.maintain(), name="downloader-service-lifecycle")
 
     async def stop(self) -> None:
         self._stopping = True
@@ -117,6 +123,10 @@ class JobWorker:
                 await self._task
             except asyncio.CancelledError:
                 pass
+        if self._service_task is not None:
+            self._service_task.cancel()
+            await asyncio.gather(self._service_task, return_exceptions=True)
+            self._service_task = None
         active_ids = list(self._active_jobs)
         if active_ids:
             with self.session_factory() as session:
@@ -135,6 +145,7 @@ class JobWorker:
         if self.aria2 is not None:
             await self.aria2.close()
             self.aria2 = None
+        await self.services.close()
 
     def _recover_jobs(self) -> None:
         with self.session_factory() as session:
