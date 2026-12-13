@@ -24,3 +24,17 @@ but cannot terminate an already obtained session or revoke it at Telegram.
 scope substitution, encryption, personal precedence, replacement and
 revocation with synthetic credentials only. This does not certify external
 account login or production engine admission.
+
+
+## Shared account channel boundary
+
+Every future download dispatch must call `select_identity_for_url`,
+not the internal generic storage lookup. A personal connection takes
+precedence. An instance account may silently cover a public channel
+post for another owner, but never a private `t.me/c/...` channel link.
+Without a personal connection, private links return no identity even
+when a shared account is present. The administrator's explicitly
+trusted own scope remains eligible for its private posts. This prevents
+administrator provisioning from sharing private channel membership
+with unrelated users. Existing transport protection and authorization
+checks remain necessary; this is not production admission.
