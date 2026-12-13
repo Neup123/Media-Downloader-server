@@ -147,7 +147,8 @@ async def _handoff(shared_root, label, row, workdir, is_cancelled):
         if await is_cancelled():
             raise asyncio.CancelledError
         final.hardlink_to(partial)
-        return final
+        return final, (_directory_identity(os.fstat(root_fd)),
+                       _directory_identity(os.fstat(folder_fd)), _file_identity(after))
     except OSError:
         raise _fail("pyLoad file handoff failed", EngineFailureKind.NO_OUTPUT) from None
     finally:
@@ -156,6 +157,55 @@ async def _handoff(shared_root, label, row, workdir, is_cancelled):
                 os.close(fd)
         if created:
             partial.unlink(missing_ok=True)
+
+
+def _directory_identity(info):
+    return info.st_dev, info.st_ino
+
+
+def _file_identity(info):
+    return (info.st_dev, info.st_ino, info.st_size,
+            info.st_mtime_ns, info.st_ctime_ns, info.st_nlink)
+
+
+def _remove_completed_source(shared_root, label, name, identity):
+    """After verified package deletion, remove ONLY the copied source.
+
+    A substituted directory/file or extra entry is not ours to delete.
+    No recursive traversal and no cleanup on unconfirmed package deletion.
+    """
+    root_id, folder_id, file_id = identity
+    root_fd = folder_fd = None
+    try:
+        flags = os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW
+        root_fd = os.open(shared_root, flags)
+        if _directory_identity(os.fstat(root_fd)) != root_id:
+            raise _fail("pyLoad storage changed before source cleanup")
+        try:
+            folder_fd = os.open(label, flags, dir_fd=root_fd)
+        except FileNotFoundError:
+            # The daemon may already have removed the owned folder.
+            return
+        if _directory_identity(os.fstat(folder_fd)) != folder_id:
+            raise _fail("pyLoad owned folder changed before source cleanup")
+        entries = os.listdir(folder_fd)
+        if entries not in ([], [name]):
+            raise _fail("Unexpected files remain in pyLoad owned folder")
+        if entries:
+            current = os.stat(name, dir_fd=folder_fd, follow_symlinks=False)
+            if not stat.S_ISREG(current.st_mode) or _file_identity(current) != file_id:
+                raise _fail("pyLoad source changed before cleanup")
+            os.unlink(name, dir_fd=folder_fd)
+        current_folder = os.stat(label, dir_fd=root_fd, follow_symlinks=False)
+        if not stat.S_ISDIR(current_folder.st_mode) or _directory_identity(current_folder) != folder_id:
+            raise _fail("pyLoad owned folder changed during cleanup")
+        os.rmdir(label, dir_fd=root_fd)
+    except OSError:
+        raise _fail("pyLoad source cleanup could not be verified") from None
+    finally:
+        for fd in (folder_fd, root_fd):
+            if fd is not None:
+                os.close(fd)
 
 
 async def run_pyload_candidate(*, url: str, api_url: str, api_key: str, shared_root: Path,
@@ -214,7 +264,7 @@ async def run_pyload_candidate(*, url: str, api_url: str, api_key: str, shared_r
                 row = _link(package, identifier, fid)
                 status = row["status"]
                 if status == 0:
-                    output = await _handoff(shared_root, label, row, workdir, is_cancelled)
+                    output, identity = await _handoff(shared_root, label, row, workdir, is_cancelled)
                     break
                 if status in REJECTED:
                     raise _fail("pyLoad transfer did not complete", REJECTED[status])
@@ -225,6 +275,7 @@ async def run_pyload_candidate(*, url: str, api_url: str, api_key: str, shared_r
                 await asyncio.sleep(poll_interval)
             await api.delete_owned(identifier, label)
             owned = False
+            _remove_completed_source(shared_root, label, output.name, identity)
             if await is_cancelled():
                 raise asyncio.CancelledError
             await on_log("pyLoad output handoff and package cleanup verified")

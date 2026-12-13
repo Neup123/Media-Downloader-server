@@ -39,8 +39,11 @@ only the identified package with queue/collector readback. It rejects missing,
 truncated, expanded, substituted and symlinked outputs. No credentials appear
 in diagnostic callbacks. A cancelled job attempts bounded owned-package cleanup.
 A cleanup failure is not acceptance; an ambiguous collector creation is never
-retried or guessed. Source files remain in the dedicated service storage for
-the candidate's ephemeral profile to reclaim.
+retried or guessed. After verified package deletion, the adapter removes only the copied source
+with rechecked directory/file identities and removes its empty owned folder.
+Unexpected entries, substitutions or cleanup failures fail closed. Failed and
+cancelled transfers without a verified handoff still leave residual files for
+the disposable profile to reclaim; no recursive or cross-package cleanup.
 
 The second workflow run uses a network-none namespace. Only lo exists, no
 default route is available, and a fixture address is assigned to lo by the
