@@ -5,7 +5,7 @@ from sqlalchemy.orm import Session
 
 from app.adapters.telegram_candidate import TelegramIdentity
 from app.db import TelegramCredential, initialize_database, make_engine
-from app.telegram_identity import has_own_identity, remove_identity, select_identity, store_identity
+from app.telegram_identity import has_own_identity, remove_identity, select_identity, select_identity_for_url, store_identity
 
 ADMIN = TelegramIdentity(1, "a" * 32, "1fixture_admin")
 ALICE = TelegramIdentity(2, "b" * 32, "1fixture_alice")
@@ -104,3 +104,38 @@ def test_admin_named_owner_never_aliases_instance_scope_and_rollback(database):
         session.rollback()
         assert select_identity(session, "admin:instance", key) == ALICE
         assert select_identity(session, None, key) == ADMIN
+
+
+def test_shared_identity_never_grants_private_channel_access(database):
+    engine, key = database
+    public = "https://t.me/fixture_channel/123"
+    private = "https://t.me/c/123456789/123"
+    with Session(engine) as session:
+        store_identity(session, None, ADMIN, key)
+        store_identity(session, "alice", ALICE, key)
+        assert select_identity_for_url(session, "alice", key, public) == ALICE
+        assert select_identity_for_url(session, "alice", key, private) == ALICE
+        assert select_identity_for_url(session, "bob", key, public) == ADMIN
+        assert select_identity_for_url(session, "bob", key, private) is None
+        assert select_identity_for_url(session, None, key, private) == ADMIN
+        remove_identity(session, "alice")
+        assert select_identity_for_url(session, "alice", key, private) is None
+        assert select_identity_for_url(session, "alice", key, public) == ADMIN
+        remove_identity(session, None)
+        assert select_identity_for_url(session, "bob", key, public) is None
+
+
+def test_private_boundary_does_not_weaken_invalid_personal_fail_closed(database):
+    engine, key = database
+    with Session(engine) as session:
+        store_identity(session, None, ADMIN, key)
+        store_identity(session, "alice", ALICE, key)
+        personal = next(row for row in session.scalars(select(TelegramCredential))
+                        if row.scope.startswith("user:"))
+        personal.ciphertext = "invalid"
+        session.flush()
+        for url in ("https://t.me/fixture_channel/123", "https://t.me/c/123456789/123"):
+            with pytest.raises(ValueError, match="cannot be read"):
+                select_identity_for_url(session, "alice", key, url)
+        with pytest.raises(ValueError):
+            select_identity_for_url(session, "bob", key, "https://t.me.example.org/fixture_channel/123")
