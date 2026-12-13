@@ -54,6 +54,7 @@ from app.security import SourceResolutionError, UnsafeUrlError, preflight_source
 from app.worker import ENGINE_DEFAULTS, ENGINE_DESCRIPTIONS, JobWorker
 from app.schemas import EnginePolicyIn, EnginePolicyOut, ProvidedCookieOut, ProvidedCookieDeletedOut
 from app.recording import can_request_stop, request_recording_stop
+from app.telegram_gateway import PREFIX as TELEGRAM_CONNECTION_PREFIX, create_telegram_coordinator, telegram_router
 
 
 ROOT = Path(__file__).resolve().parent.parent
@@ -67,6 +68,7 @@ def create_app(settings: Settings | None = None, start_worker: bool = True) -> F
     engine = make_engine(config.database_url)
     initialize_database(engine)
     session_factory = make_session_factory(engine)
+    telegram_coordinator = create_telegram_coordinator(config, session_factory)
     worker = JobWorker(session_factory, config) if start_worker else None
     standalone_services = None if worker else BackgroundServices(session_factory, config)
 
@@ -82,6 +84,8 @@ def create_app(settings: Settings | None = None, start_worker: bool = True) -> F
         try:
             yield
         finally:
+            if telegram_coordinator is not None:
+                await telegram_coordinator.close()
             if worker:
                 await worker.stop()
             else:
@@ -115,6 +119,9 @@ def create_app(settings: Settings | None = None, start_worker: bool = True) -> F
             )
         # Pydantic's default error details include the original input. Never
         # echo malformed credentials (including arbitrary nested input).
+        if request.url.path.startswith(TELEGRAM_CONNECTION_PREFIX + "/"):
+            return JSONResponse(status_code=422, content={"detail": "Invalid Telegram connection request"},
+                                headers={"Cache-Control": "no-store"})
         if request.url.path.startswith("/api/v1/provided-cookies/"):
             return JSONResponse(status_code=422, content={"detail": "Invalid cookie export or hostname"})
         if request.url.path == "/api/v1/cookie-remedy":
@@ -131,6 +138,9 @@ def create_app(settings: Settings | None = None, start_worker: bool = True) -> F
         if not x_api_key or not secrets_compare(x_api_key, config.api_token):
             raise HTTPException(status_code=401, detail="A valid X-API-Key header is required")
         return True
+
+    if telegram_coordinator is not None:
+        app.include_router(telegram_router(telegram_coordinator, authenticate))
 
     @app.get("/healthz", tags=["system"])
     def healthz():
