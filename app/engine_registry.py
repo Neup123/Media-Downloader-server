@@ -172,6 +172,7 @@ ENGINE_REGISTRY: dict[str, dict[str, Any]] = {
     ],
     },
     "streamlink": {
+        "additional_settings": ("cookies_file",),
         "label": "Streamlink",
         "role": "Explicit live-stream recording",
         "priority": "P2",

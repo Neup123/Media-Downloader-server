@@ -9,12 +9,14 @@ from __future__ import annotations
 import asyncio
 import json
 import re
+from contextlib import nullcontext
 from pathlib import Path
 from urllib.parse import urlsplit
 
 from app.adapters.common_cli import run_cli
 from app.adapters.process_env import downloader_environment
 from app.discovery import read_bounded_preview, terminate_preview_process
+from app.cookies import cookie_source_path, materialize_cookie_file
 
 QUALITY = re.compile(r"(?:best|worst|[1-9][0-9]{1,3}p(?:[1-9][0-9]?)?)(?:,(?:best|worst|[1-9][0-9]{1,3}p(?:[1-9][0-9]?)?)){0,4}\Z")
 RECORDING_NAME = "recording.media"
@@ -61,7 +63,8 @@ def recording_offer(url: str, preview: dict) -> bool:
                 and (preview.get("is_live") is True or preview.get("live_status") == "is_live"))
 
 
-def streamlink_command(executable: str, url: str, quality: str, output: Path) -> list[str]:
+def streamlink_command(executable: str, url: str, quality: str, output: Path,
+                       cookie_file: Path | None = None) -> list[str]:
     if not isinstance(quality, str) or not QUALITY.fullmatch(quality):
         raise ValueError("Invalid Streamlink quality; choose a resolution or best/worst")
     parsed = urlsplit(url)
@@ -70,10 +73,15 @@ def streamlink_command(executable: str, url: str, quality: str, output: Path) ->
     # Direct HLS protocol is used by the local deterministic adapter fixture.
     # Page/source validation and engine routing remain the caller's responsibility.
     source = "hls://" + url if parsed.path.lower().endswith(".m3u8") else url
-    return [executable, "--no-config", "--no-plugin-cache", "--no-plugin-sideloading",
+    argv = [executable, "--no-config", "--no-plugin-cache", "--no-plugin-sideloading",
             "--auto-version-check", "no", "--webbrowser", "no", "--http-ignore-env",
             "--quiet", "--progress", "no", "--ffmpeg-fout", "mpegts",
-            "--skip", "--output", str(output), "--", source, quality]
+            "--skip", "--output", str(output)]
+    if cookie_file is not None:
+        # Streamlink 8.6.3 supports a native cookie jar. Never use --http-cookie,
+        # which sends a credential with every request irrespective of domain.
+        argv.extend(["--http-cookies-file", str(cookie_file)])
+    return [*argv, "--", source, quality]
 
 
 async def validate_recording(path: Path) -> Path:
@@ -115,17 +123,24 @@ async def validate_recording(path: Path) -> Path:
 async def run_streamlink(
     *, executable: str, url: str, workdir: Path, quality: str,
     on_progress, on_log, is_cancelled, is_stopped,
+    cookie_dir: Path | None = None, cookies_file: str | None = None,
+    encryption_key: str | None = None,
 ) -> list[Path]:
     workdir = workdir.resolve()
     workdir.mkdir(parents=True, exist_ok=True)
     output = workdir / RECORDING_NAME
     if output.exists():
         raise RuntimeError("Recording requires a fresh workspace")
-    argv = streamlink_command(executable, url, quality, output)
-    files = await run_cli(
-        name="streamlink", argv=argv, workdir=workdir, on_progress=on_progress,
-        on_log=on_log, is_cancelled=is_cancelled, is_stopped=is_stopped,
-    )
+    if cookies_file and cookie_dir is None:
+        raise ValueError("Cookie vault is unavailable")
+    source = cookie_source_path(cookie_dir, cookies_file) if cookies_file else None
+    with (materialize_cookie_file(source, workdir, encryption_key) if source else nullcontext(None)) as cookie:
+        argv = streamlink_command(executable, url, quality, output, cookie)
+        files = await run_cli(
+            name="streamlink", argv=argv, workdir=workdir, on_progress=on_progress,
+            on_log=on_log, is_cancelled=is_cancelled, is_stopped=is_stopped,
+            log_cli_output=cookie is None,
+        )
     if files != [output]:
         raise RuntimeError("Unexpected recording output; no files will be delivered")
     if await is_cancelled():

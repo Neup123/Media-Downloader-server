@@ -136,3 +136,17 @@ def test_worker_uses_persisted_stop_and_delivers_same_job(settings, client, auth
     assert result["status"] == "completed", result["error"]
     assert result["output_files"][0]["verified"]
     assert not result["stop_requested"] and not result["can_stop"]
+
+
+def test_streamlink_cookie_selection_is_job_only(client, auth_headers):
+    assert client.put("/api/v1/engines/streamlink/policy", headers=auth_headers,
+                      json={"enabled": True}).status_code == 200
+    body = {"engine": "streamlink", "url": "https://example.org/live",
+            "overrides": {"cookies_file": "recording.txt"}}
+    accepted = client.post("/api/v1/jobs", headers=auth_headers, json=body)
+    assert accepted.status_code == 202, accepted.text
+    for bad in ("../file.txt", "/etc/passwd", "a\\\\b.txt", "a\\x00b", 123):
+        body["overrides"]["cookies_file"] = bad
+        assert client.post("/api/v1/jobs", headers=auth_headers, json=body).status_code == 422
+    assert client.put("/api/v1/engines/streamlink/settings", headers=auth_headers,
+                      json={"settings": {"cookies_file": "recording.txt"}}).status_code == 422
