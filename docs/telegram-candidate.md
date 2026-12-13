@@ -37,3 +37,21 @@ delivery are still required. No account is created, logged into, or
 charged by this candidate.
 
 No persisted job states or alternative lifecycle writer are introduced.
+
+
+## Actual pinned library contract
+
+The isolated workflow installs the hash-pinned Telethon 1.45.0 test
+dependencies from `requirements.telegram-candidate.txt`. It runs the
+constructor and StringSession roundtrip in a Linux network namespace
+containing only loopback, with synthetic auth-key bytes. It rejects private
+addresses, nonstandard ports and unapproved DC IDs without making an
+external connection. The lock is for the test only, not the production
+container. PyPI distribution hashes are from the respective official
+release pages; the upstream rsa dependency is archived and requires
+explicit dependency/security review before production admission.
+Telethon 1.46.0 is a separate version review, not an implicit change
+to the reviewed 1.45.0 contract.
+
+The smoke does not exercise Telegram authentication, remote media transfer,
+the real owner or administrator session, or production network admission.
