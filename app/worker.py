@@ -22,6 +22,7 @@ from app.engine_failures import EngineFailure, EngineFailureKind
 from app.adapters.streamlink import run_streamlink
 from app.adapters.raw_manifest import run_manifest
 from app.adapters.bbdown import run_bbdown
+from app.adapters.pyload_candidate import run_pyload_candidate
 from app.completion import WorkspaceRecoveryState, inspect_workspace_recovery, save_completed_files
 from app.config import Settings
 from app.background_services import BackgroundServices
@@ -30,7 +31,7 @@ from app.job_states import JobStatus, TERMINAL_STATUSES, ACTIVE_STATUSES, ENGINE
 from app.delivery import deliver_files
 from app.redaction import _redact
 from app.engine_registry import ENGINE_DEFAULTS, ENGINE_DESCRIPTIONS, ENGINE_SETTING_KEYS
-from app.engine_gate import disabled_engines, engine_permitted
+from app.engine_gate import disabled_engines, engine_permitted, pyload_candidate_permitted
 from app.cookies import CookieAuthenticationRejected, provided_cookie_for_url
 from app.user_failures import user_failure_message, user_failure_reason
 from app.security import preflight_source_dns
@@ -175,7 +176,7 @@ class JobWorker:
         for job in queued_jobs:
             if len(selected) >= slots:
                 break
-            limit = self.settings.max_concurrent_per_engine.get(job.engine, 1)
+            limit = 1 if job.engine == "pyload" else self.settings.max_concurrent_per_engine.get(job.engine, 1)
             if engine_counts.get(job.engine, 0) >= limit:
                 continue
             selected.append(job)
@@ -212,8 +213,10 @@ class JobWorker:
                     # otherwise 100 queued items of a busy engine can hide a
                     # runnable job of another engine.
                     with self.session_factory() as session:
-                        queued = get_queued_jobs(session, max(100, slots),
-                                                 saturated_engines | disabled_engines(session))
+                        blocked = saturated_engines | disabled_engines(session)
+                        if active_counts.get("pyload", 0) or not pyload_candidate_permitted(session, self.settings):
+                            blocked.add("pyload")
+                        queued = get_queued_jobs(session, max(100, slots), blocked)
                     for job in self._select_queued_jobs(queued, slots):
                         job_id = job.id
                         task = asyncio.create_task(self._execute(job_id), name=f"download-{job_id}")
@@ -290,7 +293,10 @@ class JobWorker:
                 return
             # Recheck after scheduler selection in case the admin changed the
             # policy between SQL selection and worker admission.
-            if not engine_permitted(session, job.engine):
+            if job.engine == "pyload":
+                if not pyload_candidate_permitted(session, self.settings):
+                    return
+            elif not engine_permitted(session, job.engine):
                 return
             transition_job(job, JobStatus.STARTING)
             # Preserve previously verified delivery records on crash recovery.
@@ -367,6 +373,14 @@ class JobWorker:
         verified_output = False
         output_engine = None
         try:
+            if engine == "pyload":
+                # Reject non-fixture jobs before any recovery or delivery, too.
+                from urllib.parse import urlsplit
+                parsed = urlsplit(url)
+                if (owner_id is not None or overrides or parsed.scheme != "http"
+                        or parsed.hostname != "192.0.0.9" or parsed.path != "/fixture.bin"
+                        or parsed.username or parsed.password or parsed.query or parsed.fragment):
+                    raise ValueError("Isolated pyLoad candidate accepts fixture jobs only")
             # A workspace error must pass through the normal FAILED transition.
             workdir = (self.settings.data_dir / "jobs" / job_id).resolve()
             workdir.mkdir(parents=True, exist_ok=True)
@@ -494,6 +508,18 @@ class JobWorker:
                         cookie_dir=cookie_dir, encryption_key=self.settings.encryption_key,
                         on_progress=on_progress, on_log=on_log, is_cancelled=is_cancelled,
                     )
+                elif engine == "pyload":
+                    # Internal fixture only; public job admission is unchanged.
+                    await self.services.acquire("pyload", job_id)
+                    try:
+                        key = self.services.pyload_candidate_authorization(job_id)
+                        files = await run_pyload_candidate(
+                            url=url, api_url=self.settings.pyload_api_url, api_key=key,
+                            shared_root=self.settings.pyload_shared_root, workdir=workdir,
+                            on_progress=on_progress, on_log=on_log, is_cancelled=is_cancelled,
+                        )
+                    finally:
+                        await self.services.release("pyload", job_id)
                 elif engine == "aria2c":
                     files = await self.get_aria2().download(
                         url=url, job_id=job_id, workdir=workdir,

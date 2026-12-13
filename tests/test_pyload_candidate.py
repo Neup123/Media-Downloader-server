@@ -165,3 +165,47 @@ def test_completed_source_cleanup_leaves_other_package_alone(tmp_path):
     assert asyncio.run(run()) == [work / "fixture.bin"]
     assert (foreign / "other.bin").read_bytes() == b"other"
     assert not (fixture.root / fixture.label).exists()
+
+
+def test_candidate_worker_never_admitted_by_production_env(monkeypatch, tmp_path):
+    from app.config import Settings
+    from app.engine_gate import pyload_isolated_worker_allowed
+    monkeypatch.setenv("DATA_DIR", str(tmp_path))
+    monkeypatch.setenv("PYLOAD_ISOLATED_CANDIDATE_WORKER", "true")
+    monkeypatch.setenv("PYLOAD_API_KEY", "pl_fixture_only")
+    monkeypatch.setenv("PYLOAD_SHARED_ROOT", str(tmp_path))
+    monkeypatch.setenv("PYLOAD_COMMAND", '["pyload"]')
+    settings = Settings.from_env()
+    assert not settings.pyload_isolated_candidate_worker
+    assert not pyload_isolated_worker_allowed(settings)
+
+
+def test_internal_dispatch_requires_explicit_mode_and_isolation(monkeypatch, tmp_path):
+    from dataclasses import replace
+    from app.config import Settings
+    from app.db import EngineSetting, initialize_database, make_engine, make_session_factory
+    from app.engine_gate import engine_permitted, pyload_candidate_permitted, pyload_isolated_worker_allowed
+    settings = replace(Settings.from_env(), database_url=f"sqlite:///{tmp_path / 'gate.db'}",
+                       pyload_isolated_candidate_worker=True, allow_private_targets=False,
+                       pyload_api_key="pl_fixture_only", pyload_shared_root=tmp_path,
+                       pyload_command='["pyload"]')
+    # A configured candidate is insufficient on an ordinary network namespace.
+    monkeypatch.setattr("socket.if_nameindex", lambda: [(1, "lo"), (2, "eth0")])
+    assert not pyload_isolated_worker_allowed(settings)
+    engine = make_engine(settings.database_url)
+    initialize_database(engine)
+    try:
+        with make_session_factory(engine)() as session:
+            assert not engine_permitted(session, "pyload")
+            assert not pyload_candidate_permitted(session, settings)
+            session.add(EngineSetting(engine="pyload", settings={"mode": "on-demand"}))
+            session.commit()
+            assert not pyload_candidate_permitted(session, settings)
+            monkeypatch.setattr("app.engine_gate.pyload_isolated_worker_allowed", lambda _: True)
+            assert pyload_candidate_permitted(session, settings)
+            assert not engine_permitted(session, "pyload")
+            session.get(EngineSetting, "pyload").settings = {"mode": "off"}
+            session.commit()
+            assert not pyload_candidate_permitted(session, settings)
+    finally:
+        engine.dispose()
