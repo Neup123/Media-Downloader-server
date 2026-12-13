@@ -6,6 +6,10 @@ set -eu
 # Fail closed on missing kernel/netfilter support, permissions or IPv6 policy.
 command -v iptables >/dev/null
 command -v ip6tables >/dev/null
+case "${COBALT_LOCAL_PORTS:-0}" in
+  0|1) ;;
+  *) echo "Invalid COBALT_LOCAL_PORTS" >&2; exit 1 ;;
+esac
 iptables -w -N DOWNLOADER_EGRESS
 iptables -w -I OUTPUT 1 -j DOWNLOADER_EGRESS
 ip6tables -w -N DOWNLOADER_EGRESS
@@ -24,6 +28,13 @@ iptables -w -A DOWNLOADER_EGRESS -d 127.0.0.11/32 -p tcp --dport 53 -j ACCEPT
 # The local health endpoint and loopback-only aria2 JSON-RPC are required.
 iptables -w -A DOWNLOADER_EGRESS -d 127.0.0.1/32 -p tcp --dport 8080 -j ACCEPT
 iptables -w -A DOWNLOADER_EGRESS -d 127.0.0.1/32 -p tcp --dport 16800 -j ACCEPT
+
+# Only the explicit candidate overlay opens these two owned loopback ports.
+# Native API auth is still required; no host or bridge port is published.
+if [ "${COBALT_LOCAL_PORTS:-0}" = "1" ]; then
+  iptables -w -A DOWNLOADER_EGRESS -d 127.0.0.1/32 -p tcp --dport 9000 -j ACCEPT
+  iptables -w -A DOWNLOADER_EGRESS -d 127.0.0.1/32 -p tcp --dport 9001 -j ACCEPT
+fi
 
 # Block local, private, shared, benchmark, documentation, reserved and
 # multicast IPv4 space. This applies to EVERY subprocess in the namespace,
@@ -53,5 +64,9 @@ iptables -w -C OUTPUT -j DOWNLOADER_EGRESS
 ip6tables -w -C OUTPUT -j DOWNLOADER_EGRESS
 iptables -w -C DOWNLOADER_EGRESS -d 169.254.0.0/16 -j REJECT
 ip6tables -w -C DOWNLOADER_EGRESS ! -d 2000::/3 -j REJECT
+if [ "${COBALT_LOCAL_PORTS:-0}" = "1" ]; then
+  iptables -w -C DOWNLOADER_EGRESS -d 127.0.0.1/32 -p tcp --dport 9000 -j ACCEPT
+  iptables -w -C DOWNLOADER_EGRESS -d 127.0.0.1/32 -p tcp --dport 9001 -j ACCEPT
+fi
 echo "Downloader network egress guard installed"
 exec sleep infinity

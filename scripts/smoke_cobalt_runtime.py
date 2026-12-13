@@ -70,7 +70,8 @@ async def smoke():
         settings = Settings(database_url=f"sqlite:///{root / 'core.db'}",
                             api_token=secrets.token_urlsafe(32), data_dir=root,
                             output_dir=root / "downloads", max_concurrent_downloads=1,
-                            aria2_rpc_port=16800, encryption_key=None, allow_private_targets=False)
+                            aria2_rpc_port=16800, encryption_key=None, allow_private_targets=False,
+                            cobalt_guarded_runtime=True)
         settings.prepare_directories()
         engine = make_engine(settings.database_url)
         initialize_database(engine)

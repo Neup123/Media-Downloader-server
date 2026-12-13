@@ -147,10 +147,19 @@ class BackgroundServices:
             json.dump({service.cobalt_key: {"name": "Core local client"}}, file)
         return path.as_uri()
 
+    def cobalt_candidate_allowed(self):
+        # Deployment-only gate; the guarded Compose overlay supplies it.
+        # A custom fixture command is not an authenticated provider fallback.
+        return (self.settings.cobalt_guarded_runtime
+                and not self.settings.allow_private_targets
+                and not self.settings.cobalt_command
+                and self.settings.cobalt_api_url in (
+                    "http://127.0.0.1:9000", "http://127.0.0.1:9000/"))
+
     def cobalt_authorization(self, job_id):
         """Only an admitted live service lease may obtain its ephemeral API key."""
         service = self.services["cobalt"]
-        if (self.closed or self.mode("cobalt") == ServiceMode.OFF
+        if (not self.cobalt_candidate_allowed() or self.closed or self.mode("cobalt") == ServiceMode.OFF
                 or job_id not in service.users or service.state != ServiceState.RUNNING
                 or not service.process or service.process.returncode is not None
                 or not service.cobalt_key):
@@ -226,6 +235,8 @@ class BackgroundServices:
         service.error = None
         try:
             base, host, port = self.endpoint(name)
+            if name == "cobalt" and not self.settings.cobalt_command and not self.cobalt_candidate_allowed():
+                raise RuntimeError("cobalt service requires the explicit guarded candidate runtime")
             if name == "pyload" and not self.settings.pyload_api_key:
                 raise RuntimeError("pyLoad requires an owner-provisioned API key")
             # An unowned listener may be a stale daemon. Never adopt it or

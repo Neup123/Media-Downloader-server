@@ -113,8 +113,34 @@ jobs:
             -e PYTHONPATH=/app -v "$PWD/tests/e2e_manifest_transport.py:/tmp/e2e_manifest_transport.py:ro" \
             downloader-server:test /tmp/e2e_manifest_transport.py
 
-      - name: Verify the actual separately packaged cobalt process without network
+      - name: Verify regular runtime excludes the optional candidate
+        run: docker run --rm --network none --entrypoint sh downloader-server:test -ec 'test ! -e /opt/cobalt/api'
+      - name: Build separately packaged local cobalt candidate
+        run: docker buildx build --load --target cobalt-runtime -t downloader-cobalt:test .
+      - name: Verify actual authenticated cobalt lifecycle without network
         run: |
-          docker run --rm --network none --entrypoint python \
+          docker run --rm --network none --cap-drop ALL --entrypoint python \
             -e PYTHONPATH=/app -v "$PWD/scripts/smoke_cobalt_runtime.py:/tmp/smoke_cobalt_runtime.py:ro" \
-            downloader-server:test /tmp/smoke_cobalt_runtime.py
+            downloader-cobalt:test /tmp/smoke_cobalt_runtime.py
+      - name: Check optional guard namespace and actual daemon
+        shell: bash
+        run: |
+          set -euo pipefail
+          APP_API_TOKEN=disposable-check-only docker compose -f compose.egress.yaml -f compose.cobalt-candidate.yaml config --quiet
+          docker build -f Dockerfile.egress -t cobalt-candidate-guard:test .
+          trap 'docker rm -f cobalt-test-guard >/dev/null 2>&1 || true' EXIT
+          docker run -d --name cobalt-test-guard --network none --cap-add NET_ADMIN \
+            -e COBALT_LOCAL_PORTS=1 cobalt-candidate-guard:test
+          for i in $(seq 1 30); do
+            if docker exec cobalt-test-guard iptables -w -C DOWNLOADER_EGRESS -d 127.0.0.1/32 -p tcp --dport 9001 -j ACCEPT; then break; fi
+            sleep 1
+          done
+          docker exec cobalt-test-guard iptables -w -C OUTPUT -j DOWNLOADER_EGRESS
+          docker exec cobalt-test-guard ip6tables -w -C OUTPUT -j DOWNLOADER_EGRESS
+          docker exec cobalt-test-guard iptables -w -C DOWNLOADER_EGRESS -d 169.254.0.0/16 -j REJECT
+          docker exec cobalt-test-guard ip6tables -w -C DOWNLOADER_EGRESS ! -d 2000::/3 -j REJECT
+          docker run --rm --network container:cobalt-test-guard --cap-drop ALL \
+            --security-opt no-new-privileges:true --entrypoint python \
+            -e PYTHONPATH=/app -v "$PWD/scripts/smoke_cobalt_runtime.py:/tmp/smoke_cobalt_runtime.py:ro" \
+            downloader-cobalt:test /tmp/smoke_cobalt_runtime.py
+          echo GUARDED_COBALT_LIFECYCLE=PASS

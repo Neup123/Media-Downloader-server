@@ -33,3 +33,26 @@ def test_installed_package_pin_and_corresponding_source():
     assert "FFMPEG_BIN=/usr/bin/ffmpeg" in docker
     assert "pnpm install --prod --frozen-lockfile" in docker
     assert "EXPOSE 9000" not in docker and "EXPOSE 9001" not in docker
+
+
+def test_candidate_package_is_excluded_from_default_image():
+    docker = (ROOT / "Dockerfile").read_text()
+    default, candidate = docker.split("FROM runtime AS cobalt-runtime", 1)
+    assert "COPY --from=cobalt-build" not in default
+    assert "COPY --from=cobalt-build" in candidate
+    assert docker.rstrip().endswith("FROM runtime AS production")
+
+
+def test_candidate_overlay_is_explicit_and_loopback_only():
+    import yaml
+    base = yaml.safe_load((ROOT / "compose.egress.yaml").read_text())["services"]
+    overlay = yaml.safe_load((ROOT / "compose.cobalt-candidate.yaml").read_text())["services"]
+    assert "COBALT_GUARDED_RUNTIME" not in base["downloader-server"]["environment"]
+    assert overlay["downloader-server"]["build"]["target"] == "cobalt-runtime"
+    assert overlay["downloader-server"]["environment"] == {"COBALT_GUARDED_RUNTIME": "true"}
+    assert "ports" not in overlay["downloader-server"] and "ports" not in overlay["egress-guard"]
+    assert overlay["egress-guard"]["environment"] == {"COBALT_LOCAL_PORTS": "1"}
+    rules = (ROOT / "scripts/egress_guard.sh").read_text()
+    assert 'if [ "${COBALT_LOCAL_PORTS:-0}" = "1" ]; then' in rules
+    for port in (9000, 9001):
+        assert f"127.0.0.1/32 -p tcp --dport {port} -j ACCEPT" in rules

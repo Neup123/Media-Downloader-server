@@ -113,10 +113,6 @@ WORKDIR /app
 COPY requirements.txt ./requirements.txt
 RUN pip install --no-cache-dir --upgrade pip \
     && pip install --no-cache-dir -r requirements.txt
-COPY --from=cobalt-build /usr/local/bin/node /usr/local/bin/node
-COPY --from=cobalt-build /cobalt-runtime /opt/cobalt/api
-COPY --from=cobalt-build /cobalt-metadata/.git /opt/cobalt/.git
-COPY --from=cobalt-build /cobalt-source /opt/cobalt/source
 COPY app/ ./app/
 COPY VERSION ./VERSION
 COPY openapi.yaml ./openapi.yaml
@@ -131,3 +127,13 @@ EXPOSE 8080
 HEALTHCHECK --interval=30s --timeout=5s --start-period=15s --retries=3 \
   CMD curl --fail --silent http://127.0.0.1:8080/healthz || exit 1
 CMD ["uvicorn", "app.main:app", "--host", "0.0.0.0", "--port", "8080", "--no-proxy-headers"]
+
+# Opt-in local candidate; never copied into the default production image.
+FROM runtime AS cobalt-runtime
+COPY --from=cobalt-build /usr/local/bin/node /usr/local/bin/node
+COPY --from=cobalt-build /cobalt-runtime /opt/cobalt/api
+COPY --from=cobalt-build /cobalt-metadata/.git /opt/cobalt/.git
+COPY --from=cobalt-build /cobalt-source /opt/cobalt/source
+
+# Keep regular builds and release workflows independent of the AGPL candidate.
+FROM runtime AS production

@@ -78,3 +78,20 @@ key. The adapter sends it solely to POST /, never to the media tunnel or
 provider. Stop cleans the file; restart rotates the key. Test-only custom
 command overrides retain the old health contract and are not an authenticated
 production fallback. This does not substitute for kernel network isolation.
+
+### Optional local candidate image and firewall
+
+The default Dockerfile target is `production` and does not include cobalt's
+Node runtime or source. Build the optional `cobalt-runtime` target locally;
+no distribution of this candidate is authorized by this change. The candidate
+Compose overlay (`compose.egress.yaml` plus `compose.cobalt-candidate.yaml`)
+keeps the existing private-network and IPv6 reject policy and allows only the
+two required IPv4 loopback TCP ports (9000 and 9001). Neither is published.
+The deployment-only `COBALT_GUARDED_RUNTIME=true` setting is a trusted
+operator assertion, not a detection of the host firewall. Core also requires
+public-source-only policy and the fixed endpoint. The default is false and
+ordinary deployments cannot start the native candidate merely by changing
+persisted service mode. A custom command is for controlled fixtures, not a
+provider fallback. The candidate acceptance runs the real daemon in the
+network-none guard namespace without process capabilities. Production host
+acceptance and provider fixtures still need separate evidence.
