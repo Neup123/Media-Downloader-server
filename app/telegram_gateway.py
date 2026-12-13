@@ -93,7 +93,12 @@ class DisconnectOut(BaseModel):
 
 
 def telegram_router(coordinator, authenticate):
-    router = APIRouter(prefix=PREFIX, tags=["engines"], dependencies=[Depends(authenticate)])
+    def require_candidate():
+        if coordinator is None:
+            raise HTTPException(404, detail="Telegram connection unavailable")
+
+    router = APIRouter(prefix=PREFIX, tags=["engines"],
+                       dependencies=[Depends(authenticate), Depends(require_candidate)])
 
     async def invoke(operation):
         try:
