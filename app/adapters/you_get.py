@@ -3,11 +3,14 @@
 from __future__ import annotations
 
 from contextlib import nullcontext
+import re
+from urllib.parse import parse_qs, urlsplit
 from pathlib import Path
 from typing import Any, Awaitable, Callable
 
 from app.adapters.common_cli import run_cli
 from app.cookies import cookie_source_path, materialize_cookie_file
+from app.engine_failures import EngineFailure, EngineFailureKind, classify_cli_error
 
 
 def effective_settings(global_settings: dict[str, Any], overrides: dict[str, Any]) -> dict[str, Any]:
@@ -52,4 +55,52 @@ async def run_you_get(
         return await run_cli(
             name="you-get", argv=argv, workdir=workdir,
             on_progress=on_progress, on_log=on_log, is_cancelled=is_cancelled,
+            classify_error=classify_you_get_error,
         )
+
+
+def classify_you_get_error(line: str) -> EngineFailureKind | None:
+    """The pinned extractor's specific fatal diagnostic, not generic unsupported."""
+    text = re.sub(r"\x1b\[[0-9;]*m", "", line[:4000])
+    if re.fullmatch(r"\s*you-get:\s+No signatureCipher or url for itag=[0-9]+\s*", text):
+        return EngineFailureKind.YOUTUBE_UNSUPPORTED_FORMAT
+    return classify_cli_error(line)
+
+
+def permits_youtube_fallback(
+    url: str, global_settings: dict[str, Any], overrides: dict[str, Any], failure: EngineFailure,
+) -> bool:
+    if failure.kind != EngineFailureKind.YOUTUBE_UNSUPPORTED_FORMAT:
+        return False
+    options = effective_settings(global_settings, overrides)
+    if options["format"] or options["no_proxy"]:
+        return False
+    try:
+        parts = urlsplit(url)
+        host = parts.hostname
+        port = parts.port
+    except ValueError:
+        return False
+    if (parts.scheme not in {"https", "http"}
+            or parts.username is not None or parts.password is not None
+            or port not in {None, 443 if parts.scheme == "https" else 80}):
+        return False
+    query = parse_qs(parts.query, keep_blank_values=True)
+    if "list" in query or "p" in query:
+        return False
+    if host in {"youtu.be", "www.youtu.be"}:
+        video_id = parts.path.strip("/")
+    elif host in {"youtube.com", "www.youtube.com", "m.youtube.com", "music.youtube.com"}:
+        if parts.path == "/watch":
+            values = query.get("v", [])
+            video_id = values[0] if len(values) == 1 else ""
+        elif parts.path.startswith(("/shorts/", "/live/")):
+            components = parts.path.split("/")
+            video_id = components[2]
+            if parts.path.rstrip("/") != "/" + components[1] + "/" + video_id:
+                return False
+        else:
+            return False
+    else:
+        return False
+    return re.fullmatch(r"[A-Za-z0-9_-]{11}", video_id) is not None
