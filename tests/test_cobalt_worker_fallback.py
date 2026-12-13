@@ -1,0 +1,170 @@
+"""Guarded worker orchestration; provider responses are deterministic doubles."""
+import asyncio
+from dataclasses import replace
+from pathlib import Path
+from unittest.mock import AsyncMock
+
+import pytest
+
+from app.completion import load_completed_files
+from app.db import EngineSetting, Job, initialize_database, make_engine, make_session_factory
+from app.engine_failures import EngineFailure, EngineFailureKind
+from app.main import job_to_dict
+from app.worker import JobWorker
+from app.engine_registry import ENGINE_DEFAULTS
+
+POST = "https://www.youtube.com/watch?v=abcdefghijk"
+PRIMARY = "Primary fixture failure"
+
+
+def prepare(settings, *, url=POST, overrides=None, mode="on-demand", guarded=True,
+            globals_=None):
+    settings = replace(settings, cobalt_guarded_runtime=guarded)
+    settings.prepare_directories()
+    db = make_engine(settings.database_url)
+    initialize_database(db)
+    sessions = make_session_factory(db)
+    with sessions() as session:
+        job = Job(url=url, engine="yt-dlp", overrides=overrides or {})
+        session.add(job)
+        session.add(EngineSetting(engine="cobalt", settings={"mode": mode}))
+        if globals_ is not None:
+            session.add(EngineSetting(engine="yt-dlp", settings=globals_))
+        session.commit()
+        job_id = job.id
+    worker = JobWorker(sessions, settings)
+    return db, sessions, worker, job_id
+
+
+def doubles(monkeypatch, worker, kind=EngineFailureKind.UNSUPPORTED, *, secondary_error=False,
+            cancelled=False, primary_success=False):
+    monkeypatch.setattr("app.worker.preflight_source_dns", lambda url: None)
+    async def primary(**kwargs):
+        path = kwargs["workdir"] / "primary.mp4"
+        path.write_bytes(b"primary")
+        if primary_success:
+            return [path]
+        raise EngineFailure(kind, PRIMARY)
+    monkeypatch.setattr("app.worker.run_ytdlp", primary)
+    acquire = AsyncMock()
+    release = AsyncMock()
+    monkeypatch.setattr(worker.services, "acquire", acquire)
+    monkeypatch.setattr(worker.services, "release", release)
+    monkeypatch.setattr(worker.services, "cobalt_authorization",
+                        lambda job_id: "00000000-0000-4000-8000-000000000001")
+
+    async def secondary(**kwargs):
+        assert not list(kwargs["workdir"].iterdir()), "Primary bytes must be discarded"
+        assert kwargs["api_key"] == "00000000-0000-4000-8000-000000000001"
+        if cancelled:
+            raise asyncio.CancelledError
+        if secondary_error:
+            raise EngineFailure(EngineFailureKind.NETWORK, "secret secondary URL")
+        path = kwargs["workdir"] / "fallback.mp4"
+        path.write_bytes(b"verified secondary fixture")
+        return [path]
+    cobalt = AsyncMock(side_effect=secondary)
+    monkeypatch.setattr("app.worker.run_cobalt_tunnel", cobalt)
+    delivered = AsyncMock(return_value=[])
+    async def delivery(files, *args, **kwargs):
+        return [{"path": str(path), "delivery": "local", "verified": True} for path in files]
+    delivered.side_effect = delivery
+    monkeypatch.setattr("app.worker.deliver_files", delivered)
+    return acquire, release, cobalt, delivered
+
+
+def get_job(sessions, job_id):
+    with sessions() as session:
+        return job_to_dict(session.get(Job, job_id))
+
+
+def test_guarded_fallback_delivers_secondary_and_preserves_identity(settings, monkeypatch):
+    db, sessions, worker, job_id = prepare(settings)
+    acquire, release, cobalt, delivered = doubles(monkeypatch, worker)
+    try:
+        asyncio.run(worker._execute(job_id))
+        acquire.assert_awaited_once_with("cobalt", job_id)
+        release.assert_awaited_once_with("cobalt", job_id)
+        cobalt.assert_awaited_once()
+        delivered.assert_awaited_once()
+        result = get_job(sessions, job_id)
+        assert result["status"] == "completed", result["error"]
+        assert result["engine"] == "yt-dlp" and result["output_engine"] == "cobalt"
+        assert "Trying eligible single-post cobalt fallback" in result["log_text"]
+        workdir = settings.data_dir / "jobs" / job_id
+        assert load_completed_files(workdir) == [workdir / "fallback.mp4"]
+        assert not (workdir / "primary.mp4").exists()
+        # A retry after verified download must not invoke either engine again.
+        from app.db import requeue_job
+        with sessions() as session:
+            requeue_job(session.get(Job, job_id), reason="verified retry")
+            session.commit()
+        asyncio.run(worker._execute(job_id))
+        cobalt.assert_awaited_once()
+        assert get_job(sessions, job_id)["output_engine"] == "cobalt"
+    finally:
+        db.dispose()
+
+
+@pytest.mark.parametrize("options,kind", [
+    ({"mode": "off"}, EngineFailureKind.UNSUPPORTED),
+    ({"guarded": False}, EngineFailureKind.UNSUPPORTED),
+    ({"url": POST + "&list=collection"}, EngineFailureKind.UNSUPPORTED),
+    ({"url": "https://www.youtube.com/@channel"}, EngineFailureKind.UNSUPPORTED),
+    ({"url": "https://other.invalid/watch?v=abcdefghijk"}, EngineFailureKind.UNSUPPORTED),
+    ({"overrides": {"cookies_file": "personal.txt"}}, EngineFailureKind.UNSUPPORTED),
+    ({"globals_": {"cookies_file": "admin.txt"}}, EngineFailureKind.UNSUPPORTED),
+    ({"overrides": {"format": "bestaudio"}}, EngineFailureKind.UNSUPPORTED),
+    ({"overrides": {"write_subtitles": True}}, EngineFailureKind.UNSUPPORTED),
+    ({"overrides": {"allow_playlist": True}}, EngineFailureKind.UNSUPPORTED),
+    ({}, EngineFailureKind.AUTH_REQUIRED),
+    ({}, EngineFailureKind.ACCESS_DENIED),
+    ({}, EngineFailureKind.RATE_LIMITED),
+    ({}, EngineFailureKind.NETWORK),
+])
+def test_unqualified_failure_never_starts_daemon(settings, monkeypatch, options, kind):
+    db, sessions, worker, job_id = prepare(settings, **options)
+    acquire, release, cobalt, delivered = doubles(monkeypatch, worker, kind)
+    try:
+        asyncio.run(worker._execute(job_id))
+        for call in (acquire, release, cobalt, delivered):
+            call.assert_not_awaited()
+        result = get_job(sessions, job_id)
+        assert result["status"] == "failed"
+        assert result["output_engine"] is None
+        assert "Trying eligible single-post cobalt fallback" not in result["log_text"]
+    finally:
+        db.dispose()
+
+
+@pytest.mark.parametrize("cancelled", [False, True])
+def test_secondary_failure_or_cancel_releases_lease(settings, monkeypatch, cancelled):
+    db, sessions, worker, job_id = prepare(settings)
+    acquire, release, cobalt, delivered = doubles(
+        monkeypatch, worker, secondary_error=not cancelled, cancelled=cancelled)
+    try:
+        asyncio.run(worker._execute(job_id))
+        acquire.assert_awaited_once_with("cobalt", job_id)
+        release.assert_awaited_once_with("cobalt", job_id)
+        delivered.assert_not_awaited()
+        result = get_job(sessions, job_id)
+        assert result["status"] == ("cancelled" if cancelled else "failed")
+        assert result["output_engine"] is None
+        assert "secret secondary URL" not in result["log_text"]
+        if not cancelled:
+            assert PRIMARY in result["log_text"]
+    finally:
+        db.dispose()
+
+
+def test_primary_success_never_runs_cobalt(settings, monkeypatch):
+    db, sessions, worker, job_id = prepare(settings)
+    acquire, release, cobalt, delivered = doubles(monkeypatch, worker, primary_success=True)
+    try:
+        asyncio.run(worker._execute(job_id))
+        acquire.assert_not_awaited()
+        cobalt.assert_not_awaited()
+        result = get_job(sessions, job_id)
+        assert result["status"] == "completed" and result["output_engine"] is None
+    finally:
+        db.dispose()

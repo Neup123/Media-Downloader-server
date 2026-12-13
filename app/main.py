@@ -1331,6 +1331,7 @@ def job_to_dict(job: Job) -> dict:
         "owner_id": job.owner_id,
         "delivery_subfolder": job.delivery_subfolder,
         "engine": job.engine,
+        "output_engine": job.output_engine,
         "status": job.status,
         "pause_capability": pause_capability(job),
         "overrides": job.overrides or {},

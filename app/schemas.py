@@ -243,6 +243,7 @@ class JobOut(BaseModel):
     owner_id: str | None = None
     delivery_subfolder: str | None = None
     engine: str
+    output_engine: Literal[*ENGINE_NAMES, "cobalt"] | None = None
     status: str
     pause_capability: dict[str, Any]
     overrides: dict[str, Any]
