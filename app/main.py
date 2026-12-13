@@ -941,6 +941,7 @@ def create_app(settings: Settings | None = None, start_worker: bool = True) -> F
                         "owner_id": owner_id,
                         "source_url": job.url,
                         "engine": job.engine,
+                        "output_engine": job.output_engine or job.engine,
                         "created_at": job.created_at.isoformat(),
                         "filename": item.get("filename", ""),
                     }
