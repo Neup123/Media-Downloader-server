@@ -117,9 +117,32 @@ async def verify_package_handoff(root, manager, settings, sessions):
                 active.cancel()
             await asyncio.gather(*worker._active, return_exceptions=True)
         assert len(records) == 1 and records[0]["verified"] and requests
-        destination = Path(records[0]["path"])
-        assert destination.is_relative_to(settings.output_dir)
-        assert hashlib.sha256(destination.read_bytes()).digest() == hashlib.sha256(payload).digest()
+        if os.getenv("PYLOAD_ISOLATED_WEBDAV_SMOKE") == "1":
+            from urllib.parse import urlsplit
+            record = records[0]
+            assert record["delivery"] == "webdav" and record["size_bytes"] == len(payload)
+            parts = urlsplit(record["path"])
+            assert (parts.scheme, parts.netloc) == ("http", "127.0.0.1")
+            assert parts.path.startswith("/remote.php/dav/files/admin/PyLoad-E2E/" + job_id + "/")
+            assert not parts.query and not parts.fragment
+            digest = hashlib.sha256()
+            count = 0
+            async with httpx.AsyncClient(
+                auth=("admin", os.environ["NEXTCLOUD_ADMIN_PASSWORD"]),
+                timeout=30, trust_env=False, follow_redirects=False,
+            ) as client:
+                async with client.stream("GET", record["path"]) as response:
+                    response.raise_for_status()
+                    async for chunk in response.aiter_bytes():
+                        count += len(chunk)
+                        digest.update(chunk)
+            assert count == len(payload) and digest.digest() == hashlib.sha256(payload).digest()
+            assert not list(settings.output_dir.iterdir()), "Unexpected local delivery"
+            print("ACTUAL_PYLOAD_NEXTCLOUD_WEBDAV_READBACK=PASS", flush=True)
+        else:
+            destination = Path(records[0]["path"])
+            assert destination.is_relative_to(settings.output_dir)
+            assert hashlib.sha256(destination.read_bytes()).digest() == hashlib.sha256(payload).digest()
         from app.completion import load_completed_files
         paths = load_completed_files(root / "jobs" / job_id)
         assert len(paths) == 1
@@ -128,7 +151,8 @@ async def verify_package_handoff(root, manager, settings, sessions):
         assert job_id not in manager.services["pyload"].users
         print("ACTUAL_PYLOAD_OWNED_SOURCE_CLEANUP=PASS", flush=True)
         print("ACTUAL_PYLOAD_PACKAGE_SHA256_AND_MANIFEST=PASS", flush=True)
-        print("ACTUAL_PYLOAD_WORKER_QUEUE_AND_LOCAL_DELIVERY=PASS", flush=True)
+        if os.getenv("PYLOAD_ISOLATED_WEBDAV_SMOKE") != "1":
+            print("ACTUAL_PYLOAD_WORKER_QUEUE_AND_LOCAL_DELIVERY=PASS", flush=True)
     finally:
         server.shutdown()
         server.server_close()
@@ -163,10 +187,18 @@ async def smoke():
         assert key.startswith("pl_")
         command = [EXECUTABLE, "--userdir", str(profile), "--tempdir", str(temp),
                    "--storagedir", str(downloads), "--pidfile", ""]
+        webdav = os.getenv("PYLOAD_ISOLATED_WEBDAV_SMOKE") == "1"
+        if webdav:
+            from cryptography.fernet import Fernet
+            assert os.getenv("PYLOAD_ISOLATED_PACKAGE_SMOKE") == "1"
+            encryption_key = Fernet.generate_key().decode("ascii")
+        else:
+            encryption_key = None
         settings = Settings(database_url=f"sqlite:///{root / 'core.db'}",
                             api_token=secrets.token_urlsafe(32), data_dir=root,
                             output_dir=root / "core-output", max_concurrent_downloads=1,
-                            aria2_rpc_port=16800, encryption_key=None, allow_private_targets=False,
+                            aria2_rpc_port=16800, encryption_key=encryption_key, allow_private_targets=False,
+                            allow_private_webdav_targets=webdav, allow_insecure_webdav=webdav,
                             pyload_isolated_candidate_worker=os.getenv("PYLOAD_ISOLATED_PACKAGE_SMOKE") == "1",
                             pyload_api_key=key, pyload_shared_root=downloads,
                             pyload_command=json.dumps(command))
@@ -176,6 +208,17 @@ async def smoke():
         sessions = make_session_factory(engine)
         manager = BackgroundServices(sessions, settings, grace=.2, readiness_timeout=45)
         try:
+            if webdav:
+                from app.delivery import set_delivery_settings
+                from app.schemas import DeliverySettingsIn
+                with sessions() as session:
+                    configured = set_delivery_settings(session, DeliverySettingsIn(
+                        mode="webdav", webdav_url="http://127.0.0.1/remote.php/dav/files/admin",
+                        username="admin", app_password=os.environ["NEXTCLOUD_ADMIN_PASSWORD"],
+                        folder="PyLoad-E2E",
+                    ), settings)
+                    assert configured["password_configured"] is True
+
             assert manager.settings_view("pyload")["settings"] == {"mode": "off"}
             await manager.apply("pyload")
             assert not listening(8000)
