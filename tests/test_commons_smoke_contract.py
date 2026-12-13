@@ -31,12 +31,16 @@ def test_commons_workflow_is_opt_in_and_has_fixed_source():
     assert '"extractor.wikimedia.retries": "0"' in source
     assert '"downloader.http.retries": "0"' in source
     assert '"extractor.file-range": "1"' in source
-    assert '"extractor.wikimedia.useragent": USER_AGENT' in source
+    assert 'Category:Sun_Setting_over_a_Lake' in source
+    assert '"extractor.wikimedia.useragent"' not in source
+    assert '"max_entries": 1' in source
+    assert 'selection_id' in source
     assert 'verify_remote_files(job, manifest)' in source
     assert "workflow_dispatch:" in workflow
     assert "types: [opened, synchronize]" in workflow
     assert "github.event.pull_request.head.repo.full_name == github.repository" in workflow
     assert "test/commons-single-file-diagnostic" in workflow
+    assert "fix/commons-gallery-transport" in workflow
     assert 'ALLOW_PRIVATE_TARGETS: "false"' in workflow
     assert "permissions:\n  contents: read" in workflow
     assert "gh pr merge" not in workflow
