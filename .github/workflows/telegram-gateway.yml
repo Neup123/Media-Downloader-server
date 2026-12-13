@@ -1,0 +1,30 @@
+name: Guarded Telegram connection candidate
+on:
+  pull_request:
+    paths:
+      - "app/telegram_gateway.py"
+      - "app/telegram_login_candidate.py"
+      - "app/telegram_identity.py"
+      - "app/adapters/telegram_candidate.py"
+      - "scripts/smoke_telegram_gateway.py"
+      - "compose.telegram-candidate.yaml"
+      - ".github/workflows/telegram-gateway.yml"
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  candidate:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Build opt-in candidate image
+        run: docker build --target telegram-runtime -t downloader-telegram-candidate:test .
+      - name: Confirm runtime gate and disabled/default API in isolated container
+        run: |
+          docker run --rm --network none --cap-drop ALL --security-opt no-new-privileges:true \
+            --read-only --tmpfs /tmp:rw,size=128m,mode=1777 \
+            --mount "type=bind,src=$PWD/scripts/smoke_telegram_gateway.py,dst=/tmp/smoke.py,readonly" \
+            --entrypoint python downloader-telegram-candidate:test -B -c "exec(open('/tmp/smoke.py').read())"
