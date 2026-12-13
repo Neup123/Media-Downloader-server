@@ -10,6 +10,7 @@ from typing import Any, Awaitable, Callable
 from app.adapters.process_env import downloader_environment
 from app.engine_failures import EngineFailure, EngineFailureKind, classify_cli_error
 from app.cookies import cookie_source_path, materialize_cookie_file
+from app.gallery_transport import commons_cli_options
 from app.gallery_selection import validate_gallery_selection_settings, validate_gallery_identity_settings
 
 ProgressCallback = Callable[[dict[str, Any]], Awaitable[None]]
@@ -133,6 +134,8 @@ async def run_gallery_dl(
         "-o",
         "output.shorten=false",
     ]
+
+    argv.extend(commons_cli_options(url, flat=selection is not None or identities is not None))
 
     if effective["proxy"]:
         argv.extend(["--proxy", effective["proxy"]])
