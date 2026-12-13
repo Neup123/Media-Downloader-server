@@ -139,8 +139,7 @@ def create_app(settings: Settings | None = None, start_worker: bool = True) -> F
             raise HTTPException(status_code=401, detail="A valid X-API-Key header is required")
         return True
 
-    if telegram_coordinator is not None:
-        app.include_router(telegram_router(telegram_coordinator, authenticate))
+    app.include_router(telegram_router(telegram_coordinator, authenticate))
 
     @app.get("/healthz", tags=["system"])
     def healthz():
