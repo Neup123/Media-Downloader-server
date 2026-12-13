@@ -249,3 +249,77 @@ def test_committed_connection_remains_connected_after_teardown_error(fixture, ca
     asyncio.run(exercise())
     assert "telegram_candidate_committed_disconnect_failed" in caplog.text
     assert "private-provider-diagnostic" not in caplog.text
+
+
+def test_guarded_connection_http_contract(settings, auth_headers, monkeypatch):
+    from dataclasses import replace
+    from fastapi.testclient import TestClient
+    from app.main import create_app
+    from app.telegram_gateway import PREFIX
+
+    provider = Provider()
+    revoked = []
+
+    async def revoker(identity):
+        revoked.append(identity)
+        return True
+
+    def coordinator_factory(factory, key):
+        return TelegramLoginCoordinator(
+            factory, key, new_client=provider.new, resume_client=provider.resume,
+            needs_password=lambda e: isinstance(e, PasswordRequired), revoker=revoker,
+        )
+
+    # Default production never registers the connection API.
+    with TestClient(create_app(settings, start_worker=False)) as disabled:
+        assert disabled.post(PREFIX + "/status", headers=auth_headers,
+                             json={"owner_id": "alice"}).status_code == 404
+    enabled = replace(settings, telegram_guarded_runtime=True)
+    monkeypatch.setattr("app.telegram_gateway.candidate_runtime_ready", lambda _: False)
+    with pytest.raises(RuntimeError, match="reviewed guarded runtime"):
+        create_app(enabled, start_worker=False)
+
+    monkeypatch.setattr("app.telegram_gateway.candidate_runtime_ready", lambda _: True)
+    monkeypatch.setattr("app.telegram_gateway.TelegramLoginCoordinator", coordinator_factory)
+    with TestClient(create_app(enabled, start_worker=False)) as client:
+        def post(path, body, headers=auth_headers):
+            return client.post(PREFIX + "/" + path, headers=headers, json=body)
+
+        alice = {"owner_id": "alice"}
+        bob = {"owner_id": "bob"}
+        admin = {"owner_id": None}
+        assert post("status", alice, {}).status_code == 401
+        assert post("status", {}).status_code == 422
+        assert post("status", alice).json() == {"configured": False, "pending": None}
+        invalid = post("start", {**alice, "api_id": 1, "api_hash": "private-sentinel",
+                                 "phone": PHONE, "extra": "another-secret"})
+        assert invalid.status_code == 422
+        assert invalid.json() == {"detail": "Invalid Telegram connection request"}
+        assert "private-sentinel" not in invalid.text and "another-secret" not in invalid.text
+        assert provider.calls == []
+        provider.require_password = True
+        assert post("start", {**admin, "api_id": 1, "api_hash": API_HASH,
+                              "phone": PHONE}).json() == {"phase": "code_required"}
+        assert post("status", admin).json() == {"configured": False, "pending": "code_required"}
+        assert post("status", alice).json() == {"configured": False, "pending": None}
+        assert post("complete", {**alice, "code": CODE}).status_code == 422
+        assert post("complete", {**admin, "code": CODE, "password": "do-not-echo"}).status_code == 422
+        assert post("complete", {**admin, "code": CODE}).json() == {"phase": "password_required"}
+        assert post("complete", {**admin, "password": "fixture-password"}).json() == {"phase": "connected"}
+        assert post("status", admin).json() == {"configured": True, "pending": None}
+        assert post("status", bob).json() == {"configured": False, "pending": None}
+        assert post("disconnect", bob).json() == {"removed": False, "remote_revoked": None}
+        assert revoked == []
+        assert post("status", admin).json()["configured"]
+
+        provider.require_password = False
+        assert post("start", {**alice, "api_id": 1, "api_hash": API_HASH,
+                              "phone": PHONE}).json() == {"phase": "code_required"}
+        assert post("complete", {**alice, "code": CODE}).json() == {"phase": "connected"}
+        assert post("disconnect", alice).json() == {"removed": True, "remote_revoked": True}
+        assert len(revoked) == 1
+        assert post("status", admin).json()["configured"]
+        assert post("status", alice).json() == {"configured": False, "pending": None}
+        assert post("cancel", bob).json() == {"cancelled": True}
+        assert post("disconnect", admin).json() == {"removed": True, "remote_revoked": True}
+        assert len(revoked) == 2
