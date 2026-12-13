@@ -322,3 +322,19 @@ def test_custom_service_command_rejects_invalid_executable_or_arguments(client, 
     manager.settings = replace(manager.settings, pyload_command=json.dumps(argv))
     with pytest.raises(ValueError):
         manager.command("pyload")
+
+
+@pytest.mark.parametrize("changes", [{}, {"cobalt_guarded_runtime": True, "allow_private_targets": True},
+                                    {"cobalt_guarded_runtime": True, "cobalt_api_url": "http://127.0.0.1:9002"}])
+def test_native_cobalt_requires_explicit_guarded_candidate(client, settings, changes):
+    async def run():
+        manager, ids = setup_service(client, settings)
+        manager.settings = replace(settings, **changes)
+        try:
+            with pytest.raises(RuntimeError, match="explicit guarded candidate runtime"):
+                await manager.acquire("cobalt", ids[0])
+            assert manager.services["cobalt"].process is None
+            assert manager.services["cobalt"].cobalt_key is None
+        finally:
+            await manager.close()
+    asyncio.run(run())

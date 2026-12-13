@@ -1,0 +1,15 @@
+# Local validation only, not a released production deployment.
+# Combine ONLY with compose.egress.yaml. Never publish this candidate image
+# until corresponding-source and dependency notice distribution is reviewed.
+services:
+  egress-guard:
+    environment:
+      COBALT_LOCAL_PORTS: "1"
+    healthcheck:
+      test: ["CMD-SHELL", "iptables -w -C OUTPUT -j DOWNLOADER_EGRESS && ip6tables -w -C OUTPUT -j DOWNLOADER_EGRESS && iptables -w -C DOWNLOADER_EGRESS -d 169.254.0.0/16 -j REJECT && ip6tables -w -C DOWNLOADER_EGRESS ! -d 2000::/3 -j REJECT && iptables -w -C DOWNLOADER_EGRESS -d 127.0.0.1/32 -p tcp --dport 9000 -j ACCEPT && iptables -w -C DOWNLOADER_EGRESS -d 127.0.0.1/32 -p tcp --dport 9001 -j ACCEPT"]
+  downloader-server:
+    build:
+      target: cobalt-runtime
+    image: downloader-cobalt:candidate-local
+    environment:
+      COBALT_GUARDED_RUNTIME: "true"

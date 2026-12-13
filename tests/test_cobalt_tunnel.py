@@ -49,6 +49,7 @@ def local_api():
 
         def do_POST(self):
             self.server.requests.append(("POST", self.path))
+            self.server.authorization.append(self.headers.get("Authorization"))
             self.server.payload = json.loads(self.rfile.read(int(self.headers["Content-Length"])))
             reply = self.server.reply
             if reply is None:
@@ -63,6 +64,7 @@ def local_api():
 
         def do_GET(self):
             self.server.requests.append(("GET", self.path))
+            self.server.authorization.append(self.headers.get("Authorization"))
             self.send_response(self.server.code)
             if self.server.code == 302:
                 self.send_header("Location", self.server.base + "/private")
@@ -74,6 +76,7 @@ def local_api():
     server = ThreadingHTTPServer(("127.0.0.1", 0), Handler)
     server.base = f"http://127.0.0.1:{server.server_port}"
     server.requests = []
+    server.authorization = []
     server.reply = None
     server.code = 200
     server.mime = "video/mp4"
@@ -171,3 +174,16 @@ def test_existing_partial_is_not_overwritten(local_api, tmp_path):
     with pytest.raises(FileExistsError):
         run(local_api, tmp_path)
     assert old.read_bytes() == b"existing"
+
+
+def test_api_key_only_sent_to_resolution_not_media_tunnel(local_api, tmp_path):
+    key = "12345678-1234-4234-8234-123456789abc"
+    assert run(local_api, tmp_path, api_key=key) == [tmp_path / "media.mp4"]
+    assert local_api.authorization == ["Api-Key " + key, None]
+
+
+@pytest.mark.parametrize("key", ["wrong", "1234\r\nHeader: injected"])
+def test_invalid_local_key_never_sends_request(local_api, tmp_path, key):
+    with pytest.raises(ValueError):
+        run(local_api, tmp_path, api_key=key)
+    assert not local_api.requests
