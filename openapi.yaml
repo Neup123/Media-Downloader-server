@@ -38,10 +38,10 @@ servers:
 security:
   - ApiKeyAuth: []
 paths:
-  /manifest-cookie-remedy:
+  /cookie-remedy:
     post:
-      operationId: manifestCookieRemedy
-      summary: Check whether an exact previously failed manifest needs a cookie remedy
+      operationId: cookieRemedy
+      summary: Check whether an exact previously failed link needs a cookie remedy
       tags: [jobs]
       requestBody:
         required: true
@@ -55,15 +55,16 @@ paths:
                 owner_id: { type: string, minLength: 1, maxLength: 255 }
                 url: { type: string, minLength: 8, maxLength: 4096 }
                 cookies_file: { type: [string, 'null'], minLength: 1, maxLength: 128, default: null }
+                engine: { type: string, enum: [auto, n-m3u8dl-re], default: auto }
       responses:
         '200':
           description: A read-only boolean; false is not a guarantee of downloadability or valid authentication. No provisioning details are exposed.
           content:
             application/json:
-              schema: { $ref: '#/components/schemas/ManifestCookieRemedyOut' }
+              schema: { $ref: '#/components/schemas/CookieRemedyOut' }
         '401': { $ref: '#/components/responses/Unauthorized' }
         '422':
-          description: Invalid manifest remedy request
+          description: Invalid cookie remedy request
   /preview:
     post:
       operationId: previewYtDlpMedia
@@ -1268,7 +1269,7 @@ components:
         password_configured: { type: boolean }
         webdav_url: { type: [string, 'null'], default: null }
         username: { type: [string, 'null'], default: null }
-    ManifestCookieRemedyOut:
+    CookieRemedyOut:
       type: object
       required: [required]
       properties:

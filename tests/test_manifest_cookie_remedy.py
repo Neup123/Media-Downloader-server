@@ -25,7 +25,7 @@ def check(client, headers, owner="alice", url=URL, filename=None):
     data = {"owner_id": owner, "url": url}
     if filename is not None:
         data["cookies_file"] = filename
-    reply = client.post("/api/v1/manifest-cookie-remedy", headers=headers, json=data)
+    reply = client.post("/api/v1/cookie-remedy", headers=headers, json=data)
     assert reply.status_code == 200
     assert set(reply.json()) == {"required"}
     return reply.json()["required"]
@@ -49,7 +49,7 @@ def test_exact_owner_and_link_only(client, auth_headers):
     assert not check(client, auth_headers, owner="bob")
     assert not check(client, auth_headers, url=URL + "?different=1")
     assert not check(client, auth_headers, url="https://media.example.test/page")
-    assert client.post("/api/v1/manifest-cookie-remedy", json={"owner_id": "alice", "url": URL}).status_code == 401
+    assert client.post("/api/v1/cookie-remedy", json={"owner_id": "alice", "url": URL}).status_code == 401
     assert client.put("/api/v1/engines/n-m3u8dl-re/policy", headers=auth_headers,
                       json={"enabled": False}).status_code == 200
     assert not check(client, auth_headers)
@@ -99,7 +99,24 @@ def test_foreign_or_unrelated_selection_is_refused(client, auth_headers):
     enable(client, auth_headers)
     seed(client)
     for filename in [name("bob"), name("alice", "other.example.test"), name("alice", "../example.test")]:
-        result = client.post("/api/v1/manifest-cookie-remedy", headers=auth_headers,
+        result = client.post("/api/v1/cookie-remedy", headers=auth_headers,
                              json={"owner_id": "alice", "url": URL, "cookies_file": filename})
         assert result.status_code == 422
         assert filename not in result.text
+
+
+def test_general_link_only_matches_actual_auto_route(client, auth_headers):
+    url = "https://media.example.test/watch/123"
+    seed(client, url=url, engine="yt-dlp")
+    assert check(client, auth_headers, url=url)
+    # Different engine, different link, and later non-auth failure do not
+    # inherit the original source's authentication requirement.
+    seed(client, url=url, engine="gallery-dl")
+    assert not check(client, auth_headers, url=url)
+    seed(client, url=url, engine="yt-dlp", reason=False)
+    assert not check(client, auth_headers, url=url)
+    seed(client, url=url, engine="yt-dlp")
+    assert check(client, auth_headers, url=url)
+    assert client.put("/api/v1/engines/yt-dlp/policy", headers=auth_headers,
+                      json={"enabled": False}).status_code == 200
+    assert not check(client, auth_headers, url=url)

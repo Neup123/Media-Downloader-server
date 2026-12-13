@@ -86,7 +86,7 @@ def main():
                 data = {"owner_id": who, "url": SOURCE + filename}
                 if selected is not None:
                     data["cookies_file"] = selected
-                reply = client.post("/manifest-cookie-remedy", json=data)
+                reply = client.post("/cookie-remedy", json=data)
                 assert reply.status_code == 200
                 assert set(reply.json()) == {"required"}
                 return reply.json()["required"]
