@@ -6,6 +6,7 @@ or pending objects to logs or response serializers.
 from __future__ import annotations
 
 import asyncio
+import logging
 import re
 import time
 from dataclasses import dataclass
@@ -15,6 +16,9 @@ from app.adapters.telegram_candidate import (
     TelegramIdentity, _client_from_session, _make_client, validate_api_credentials,
 )
 from app.telegram_identity import _scope, store_identity
+
+
+LOGGER = logging.getLogger(__name__)
 
 
 class LoginPhase(StrEnum):
@@ -207,7 +211,15 @@ class TelegramLoginCoordinator:
                             await asyncio.wait_for(client.log_out(), timeout=5)
                         except Exception:
                             pass
-                    await self._disconnect(client)
+                    try:
+                        await self._disconnect(client)
+                    except Exception:
+                        if not stored:
+                            raise
+                        # The durable transaction already committed. Do not
+                        # tell the caller to repeat a completed login. Report
+                        # only a fixed cleanup diagnostic, never provider data.
+                        LOGGER.warning("telegram_candidate_committed_disconnect_failed")
                 if next_pending is not None:
                     self._pending[scope] = next_pending
                     return LoginPhase.PASSWORD
