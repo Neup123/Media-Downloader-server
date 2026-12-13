@@ -18,7 +18,7 @@ jobs:
   commons-smoke:
     # Only the explicitly scoped diagnostic topic may run on PR updates.
     # Ordinary CI never probes this external site; after merge use dispatch.
-    if: github.event_name == 'workflow_dispatch' || (github.event.pull_request.head.repo.full_name == github.repository && (github.head_ref == 'test/commons-single-file-diagnostic' || github.head_ref == 'fix/commons-gallery-transport'))
+    if: github.event_name == 'workflow_dispatch' || (github.event.pull_request.head.repo.full_name == github.repository && (github.head_ref == 'test/commons-single-file-diagnostic' || github.head_ref == 'fix/commons-gallery-transport' || github.head_ref == 'test/commons-identity-selection-live'))
     runs-on: ubuntu-latest
     timeout-minutes: 30
     env:
@@ -58,7 +58,7 @@ jobs:
           YAML
       - name: Start disposable Core and Nextcloud only
         run: docker compose --env-file .env.e2e -f compose.yaml -f compose.integration.yaml -f compose.commons-ci.yaml up -d --build downloader-server nextcloud
-      - name: Download a single authorized small JPEG and verify WebDAV readback
+      - name: Verify direct JPEG and actual category identity selection with WebDAV readback
         run: python tests/e2e_commons_webdav.py
       - name: Preserve bounded diagnostic without raw logs
         if: always()
