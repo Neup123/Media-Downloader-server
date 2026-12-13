@@ -1186,7 +1186,7 @@ components:
           additionalProperties: false
           required: [mode]
           properties:
-            mode: { type: string, enum: [off, always, on-demand] }
+            mode: { type: string, enum: ['off', always, on-demand] }
         state: { type: string, enum: [stopped, starting, running, stopping] }
         service_error: { type: [string, 'null'] }
     ProvidedCookieOut:
