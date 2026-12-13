@@ -46,3 +46,19 @@ provider recognition or live credential acceptance.
 Provider-specific recognition and linked settings hints are separate from
 this administrative disable check. The tests use mock inspection boundaries
 and do not establish credential validity or support for a real provider.
+
+
+## Narrow you-get alternate-producer candidate
+
+Supersedes historical draft #278. Only the pinned you-get extractor's
+specific missing-signature/URL diagnostic is eligible; a generic
+unsupported error is not. The classifier is scoped to the you-get
+adapter and preserves existing categories for other CLI engines.
+The worker transfers the existing engine slot only when yt-dlp is enabled,
+installed, below its concurrency limit, and uses the default target
+settings. The original workspace is discarded before the retry; the
+same deadline, owner cookie scope, cancellation and canonical verified
+completion manifest apply. There is no chained cobalt attempt.
+The existing nullable producer attribution is reused without a new
+database column, schema, state or writer. Deterministic acceptance
+does not certify a live provider incident.
