@@ -95,3 +95,14 @@ persisted service mode. A custom command is for controlled fixtures, not a
 provider fallback. The candidate acceptance runs the real daemon in the
 network-none guard namespace without process capabilities. Production host
 acceptance and provider fixtures still need separate evidence.
+
+## Administrator activation availability
+
+The background-service GET/PUT settings response includes `activation_available`,
+a read-only installation capability independent of persisted mode and live state.
+It is true for the guarded native cobalt candidate only when its launcher and
+entry point are installed. pyLoad remains false until its worker admission is
+integrated. A custom test command is not an available download engine. This
+field does not attest production egress, provider success or readiness. Older
+clients can ignore it; new settings controls must fail closed on missing values
+and always allow an administrator to select Off.

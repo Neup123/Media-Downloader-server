@@ -318,6 +318,7 @@ class BackgroundServiceSettingsOut(BaseModel):
     settings: BackgroundServiceModeSettings
     state: ServiceState
     service_error: str | None
+    activation_available: bool
 
 
 class CookieFileMetadata(BaseModel):

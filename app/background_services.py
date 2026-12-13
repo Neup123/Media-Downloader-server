@@ -10,6 +10,7 @@ import json
 import logging
 import os
 import signal
+import shutil
 import tempfile
 import time
 from dataclasses import dataclass, field
@@ -406,8 +407,19 @@ class BackgroundServices:
         async with self.services[name].lock:
             await self._apply_locked(name)
 
+    def activation_available(self, name):
+        """Read-only installation capability, not a provider/health attestation."""
+        if name == "cobalt":
+            return bool(self.cobalt_candidate_allowed()
+                        and shutil.which("node")
+                        and Path("/opt/cobalt/api/src/cobalt.js").is_file())
+        # pyLoad remains an isolated transport candidate, not an admitted
+        # downloader worker. A configured test command is not availability.
+        return False
+
     def settings_view(self, name):
-        return {"engine": name, "settings": {"mode": self.mode(name)}, **self.status(name)}
+        return {"engine": name, "settings": {"mode": self.mode(name)},
+                "activation_available": self.activation_available(name), **self.status(name)}
 
     async def save_mode(self, name, values):
         """One serialized administrative writer; a failed boot retains its mode."""

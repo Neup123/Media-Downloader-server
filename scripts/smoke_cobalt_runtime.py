@@ -78,6 +78,7 @@ async def smoke():
         sessions = make_session_factory(engine)
         manager = BackgroundServices(sessions, settings, grace=.2, readiness_timeout=45)
         try:
+            assert manager.settings_view("cobalt")["activation_available"] is True
             assert manager.settings_view("cobalt")["settings"] == {"mode": "off"}
             await manager.apply("cobalt")
             assert manager.services["cobalt"].process is None

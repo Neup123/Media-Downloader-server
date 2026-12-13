@@ -1178,7 +1178,7 @@ components:
         settings: { type: object, additionalProperties: true }
     BackgroundServiceSettingsOut:
       type: object
-      required: [engine, settings, state, service_error]
+      required: [engine, settings, state, service_error, activation_available]
       properties:
         engine: { type: string, enum: [cobalt, pyload] }
         settings:
@@ -1189,6 +1189,7 @@ components:
             mode: { type: string, enum: ['off', always, on-demand] }
         state: { type: string, enum: [stopped, starting, running, stopping] }
         service_error: { type: [string, 'null'] }
+        activation_available: { type: boolean, description: Installation capability only; not a provider or health attestation }
     ProvidedCookieOut:
       type: object
       required: [hostname, stored]
