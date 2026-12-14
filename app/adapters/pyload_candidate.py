@@ -111,6 +111,13 @@ async def _manual_call(api_url, api_key, identity, route, extra, transport):
         raise _fail("pyLoad manual request timed out", EngineFailureKind.TIMEOUT) from None
 
 
+async def attach_manual_client(*, api_url, api_key, identity, transport=None):
+    """Attach the trusted human-response gateway to an owned collector before queueing."""
+    result = await _manual_call(api_url, api_key, identity, "attach", {}, transport)
+    if not isinstance(result, dict) or set(result) != {"attached"} or result["attached"] is not True:
+        raise _fail("pyLoad manual client attachment was not confirmed")
+
+
 async def read_manual_image(*, api_url, api_key, identity, transport=None):
     """Private candidate transport: never return arbitrary upstream fields."""
     result = await _manual_call(api_url, api_key, identity, "image", {}, transport)
@@ -355,6 +362,13 @@ async def run_pyload_candidate(*, url: str, api_url: str, api_key: str, shared_r
             if on_owned_package is not None:
                 bound = True
                 await on_owned_package((identifier, fid, label))
+            if await is_cancelled():
+                raise asyncio.CancelledError
+            # The pinned upstream will discard a fast manual task if it
+            # sees no attached client. Confirm presence before queue admission.
+            if on_manual_wait is not None:
+                await attach_manual_client(api_url=api_url, api_key=api_key,
+                                           identity=(identifier, fid, label), transport=transport)
             if await is_cancelled():
                 raise asyncio.CancelledError
             await api.call("POST", "push_to_queue", json={"package_id": identifier})
