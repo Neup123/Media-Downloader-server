@@ -8,6 +8,7 @@ on:
       - scripts/smoke_pyload_candidate.py
       - scripts/native_service_control.py
       - scripts/check_pyload_captcha_contract.py
+      - scripts/check_pyload_hoster_inventory.py
       - scripts/check_pyload_captcha_owner_hook.py
       - scripts/pyload_captcha_owner_hook.py
       - scripts/pyload_candidate_manual_api.py
@@ -37,6 +38,12 @@ jobs:
       - uses: actions/checkout@v4
       - name: Build exact isolated prerelease candidate
         run: docker build --file Dockerfile.pyload-candidate --tag downloader-pyload-candidate:test .
+      - name: Record actual pinned hoster plugin inventory without network
+        run: |
+          docker run --rm --network none --cap-drop ALL --security-opt no-new-privileges:true \
+            --mount "type=bind,src=$PWD/scripts/check_pyload_hoster_inventory.py,dst=/tmp/hoster-inventory.py,readonly" \
+            --entrypoint /opt/pyload/bin/python downloader-pyload-candidate:test /tmp/hoster-inventory.py
+
       - name: Verify actual loopback lifecycle without network
         run: docker run --rm --network none downloader-pyload-candidate:test
 
