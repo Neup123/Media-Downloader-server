@@ -66,7 +66,7 @@ The account's cookies are provided once through the cookie vault; the additions 
 
 ### File hosters (via pyLoad — background service, admin opt-in)
 
-Planned hoster behavior: free transfers may have waiting times and speed caps; an optional premium account applies to its specific hoster. The isolated pyLoad candidate has verified synthetic package transport and disposable Nextcloud readback, not a live hoster or premium account. Public job admission and production settings remain unavailable ([candidate acceptance](pyload-candidate.md)).
+The isolated candidate CI reports which representative downloader plugins are actually packaged and their upstream-declared maturity from the pinned installed wheel, without importing plugin code or contacting providers. A packaged plugin is not proof of working access or a successful download. Missing plugins remain unverified. Planned hoster behavior: free transfers may have waiting times and speed caps; an optional premium account applies to its specific hoster. The isolated pyLoad candidate has verified synthetic package transport and disposable Nextcloud readback, not a live hoster or premium account. Public job admission and production settings remain unavailable ([candidate acceptance](pyload-candidate.md)).
 
 - [Rapidgator](https://rapidgator.net/) — pyLoad (supported hosters to verify at integration against pyLoad's plugin list).
 - [Nitroflare](https://nitroflare.com/) — pyLoad.
