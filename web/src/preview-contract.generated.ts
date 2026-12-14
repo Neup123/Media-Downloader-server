@@ -77,4 +77,5 @@ export interface TorrentManifestFileOut {
 export interface TorrentManifestOut {
   file_count: number;
   files: TorrentManifestFileOut[];
+  torrent_metadata_sha256?: string | null;
 }

@@ -157,6 +157,7 @@ class TorrentManifestOut(BaseModel):
 
     file_count: int = Field(ge=0)
     files: list[TorrentManifestFileOut]
+    torrent_metadata_sha256: str | None = Field(default=None, pattern=r"^[a-f0-9]{64}$")
 
     @model_validator(mode="after")
     def count_matches_entries(self):

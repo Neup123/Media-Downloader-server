@@ -346,19 +346,26 @@ def create_app(settings: Settings | None = None, start_worker: bool = True) -> F
             raise HTTPException(status_code=422, detail="Could not verify direct-file metadata") from exc
 
 
-    @app.post("/api/v1/torrent/manifest", response_model=TorrentManifestOut, tags=["jobs"])
+    @app.post("/api/v1/torrent/manifest", response_model=TorrentManifestOut, response_model_exclude_unset=True, tags=["jobs"])
     async def torrent_manifest(payload: TorrentManifestIn, _: bool = Depends(authenticate),
                                session: Session = Depends(db_session)):
         """Inspect magnet metadata or uploaded .torrent bytes without a download job."""
         if not engine_permitted(session, "aria2c"):
             raise HTTPException(status_code=409, detail="Selected engine is disabled")
         try:
+            from app.remote_torrent import fetch_remote_torrent, metadata_digest, remote_torrent_source
             url = None
             torrent_base64 = None
+            digest = None
             if payload.url is not None:
                 url = validate_target_url(payload.url, "aria2c", config.allow_private_targets)
                 if not url.startswith("magnet:?"):
-                    raise ValueError("Provide a magnet link or upload .torrent bytes as torrent_base64")
+                    if not remote_torrent_source(url):
+                        raise ValueError("Provide a magnet link, public .torrent URL or uploaded metadata")
+                    raw = await fetch_remote_torrent(url)
+                    digest = metadata_digest(raw)
+                    torrent_base64 = base64.b64encode(raw).decode("ascii")
+                    url = None
             else:
                 try:
                     raw = base64.b64decode(payload.torrent_base64 or "", validate=True)
@@ -372,7 +379,10 @@ def create_app(settings: Settings | None = None, start_worker: bool = True) -> F
             # apps without a worker use a lifecycle-scoped temporary daemon.
             rpc = worker.get_aria2() if worker is not None else Aria2Rpc(config.data_dir, config.aria2_rpc_port)
             try:
-                return await rpc.inspect_torrent(url=url, torrent_base64=torrent_base64)
+                result = await rpc.inspect_torrent(url=url, torrent_base64=torrent_base64)
+                if digest is not None:
+                    result["torrent_metadata_sha256"] = digest
+                return result
             finally:
                 if worker is None:
                     await rpc.close()
@@ -1460,6 +1470,11 @@ def build_job(payload: JobCreate, session: Session, config: Settings) -> Job:
                 raise ValueError("BBDown accepts only Bilibili video links")
         preset_settings = validate_engine_settings(engine, preset.settings, partial=True) if preset else {}
         raw_overrides = dict(payload.overrides)
+        from app.remote_torrent import remote_torrent_source, valid_metadata_digest
+        has_torrent_digest = engine == "aria2c" and "torrent_metadata_sha256" in raw_overrides
+        torrent_digest = raw_overrides.pop("torrent_metadata_sha256") if has_torrent_digest else None
+        if has_torrent_digest and (not remote_torrent_source(url) or not valid_metadata_digest(torrent_digest)):
+            raise ValueError("Invalid selected torrent metadata digest")
         # Selection belongs only to this job, never an engine default or preset.
         has_gallery_items = engine == "gallery-dl" and "gallery_items" in raw_overrides
         gallery_items = raw_overrides.pop("gallery_items") if has_gallery_items else None
@@ -1473,6 +1488,10 @@ def build_job(payload: JobCreate, session: Session, config: Settings) -> Job:
             raise ValueError("Choose gallery indexes or file identities, not both")
         job_overrides = {} if engine == "telegram" else validate_engine_settings(engine, raw_overrides, partial=True, job_overrides=True)
         overrides = _merge_settings(preset_settings, job_overrides)
+        if has_torrent_digest:
+            overrides["torrent_metadata_sha256"] = torrent_digest
+        if engine == "aria2c" and remote_torrent_source(url) and overrides.get("options", {}).get("select-file") and not has_torrent_digest:
+            raise ValueError("Inspect the remote torrent before selecting its files")
         if has_gallery_items:
             from app.adapters.gallery_dl import _effective_settings
             from app.gallery_selection import validate_gallery_selection_settings

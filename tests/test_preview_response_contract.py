@@ -62,7 +62,7 @@ def test_torrent_success_contract_rejects_wrong_count_and_entry_shape():
             {"index": 2, "path": "B/second.mkv", "name": "second.mkv", "size_bytes": 0},
         ]
     }
-    assert TorrentManifestOut.model_validate(accepted).model_dump() == accepted
+    assert TorrentManifestOut.model_validate(accepted).model_dump(exclude_unset=True) == accepted
     for invalid in (
         {"file_count": 1, "files": accepted["files"]},
         {"file_count": 2, "files": accepted["files"][:-1]},
