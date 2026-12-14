@@ -131,8 +131,6 @@ async def run_gallery_dl(
         "--config-ignore",
         "--no-input",
         "--no-colors",
-        "-d",
-        str(workdir),
         "-o",
         "output.mode=terminal",
         "-o",
@@ -143,7 +141,11 @@ async def run_gallery_dl(
     if pack_cbz:
         # Native pinned gallery-dl archive postprocessor; one service-owned
         # directory and zero-padded original page numbers, not title templates.
-        argv.extend(["-D", str(workdir / "chapter"), "-f", "{page:>05}.{extension}", "--cbz"])
+        # Pinned CLI applies -d after -D regardless of argument ordering.
+        # Never combine them: the archive would be adjacent to the job root.
+        argv.extend(["-D", str(workdir.resolve() / "chapter"), "-f", "{page:>05}.{extension}", "--cbz"])
+    else:
+        argv.extend(["-d", str(workdir)])
 
     if effective["proxy"]:
         argv.extend(["--proxy", effective["proxy"]])
