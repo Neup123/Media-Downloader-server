@@ -113,3 +113,21 @@ def test_optional_byte_extension_does_not_invent_unknown_size():
     # The extractor may explicitly report unknown sizes as None; never fabricate bytes.
     assert validated["entries"][0].get("size_bytes") is None
     assert validated["entries"][0].get("size_estimate_bytes") is None
+
+
+def test_complete_audio_playlist_requires_positive_codec_evidence():
+    audio = {"id": "a", "title": "Audio", "vcodec": "none", "acodec": "opus"}
+    other = {"id": "b", "title": "Audio 2", "formats": [{"vcodec": "none", "acodec": "aac"}]}
+    def preview(entries, count=None, offset=0, maximum=24):
+        return summarize_metadata({"entries": entries, "playlist_count": count}, maximum, offset)
+    good = preview([audio, other], 2)
+    assert good["playlist_media_kind"] == "audio"
+    assert MediaPreviewOut.model_validate(good).playlist_media_kind == "audio"
+    for entries, count, offset, maximum in (
+        ([audio, {"id": "b"}], 2, 0, 24),
+        ([audio, {**other, "formats": [{"vcodec": "avc1", "acodec": "none"}]}], 2, 0, 24),
+        ([audio], 2, 0, 24), ([audio], 2, 1, 24), ([audio, other], 2, 0, 1),
+        ([audio, None], 2, 0, 24),
+        ([{**audio, "formats": [{"vcodec": "avc1"}]}], 1, 0, 24),
+    ):
+        assert "playlist_media_kind" not in preview(entries, count, offset, maximum)
