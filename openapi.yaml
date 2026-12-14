@@ -1377,7 +1377,7 @@ components:
       properties:
         file_count: { type: integer, minimum: 0 }
         files: { type: array, items: { $ref: '#/components/schemas/TorrentManifestFileOut' } }
-        torrent_metadata_sha256: { type: [string, 'null'], pattern: '^[a-f0-9]{64}
+        torrent_metadata_sha256: { type: [string, 'null'], pattern: '^[a-f0-9]{64}$', description: 'SHA-256 of verified remote torrent metadata' }
     PreviewFailure:
       type: object
       required: [detail, reason_code]
