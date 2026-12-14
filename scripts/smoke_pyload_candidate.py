@@ -2,6 +2,9 @@
 from __future__ import annotations
 
 import asyncio
+import base64
+import shutil
+import time
 import hashlib
 import http.server
 import os
@@ -55,7 +58,7 @@ async def wait_closed():
             await asyncio.sleep(.1)
 
 
-async def verify_package_handoff(root, manager, settings, sessions):
+async def verify_package_handoff(root, manager, settings, sessions, control):
     # The fixture IP is assigned to lo by the disposable network-none
     # workflow. Assert actual namespace isolation before any request.
     assert os.geteuid() == 10001
@@ -128,15 +131,44 @@ async def verify_package_handoff(root, manager, settings, sessions):
             job_id = job.id
         # The real scheduler selects the job and invokes the ordinary worker.
         task = asyncio.create_task(worker._run_loop())
+        manual_answered = False
         try:
             async with asyncio.timeout(90):
                 while True:
                     with sessions() as session:
                         job = session.get(Job, job_id)
-                        if job.status in ("completed", "failed", "cancelled", "skipped"):
-                            assert job.status == "completed", (job.status, job.error)
+                        state = job.status
+                        if state in ("completed", "failed", "cancelled", "skipped"):
+                            assert state == "completed", (state, job.error)
                             records = job.output_files
+                            assert "verification_expires_at" not in (job.progress or {})
                             break
+                        if state == "captcha-waiting":
+                            assert job.progress["verification_expires_at"] > time.time()
+                    if state == "captcha-waiting" and not manual_answered:
+                        assert owner == "admin" and not requests
+                        assert worker._available_slots() == 1
+                        prefix = "/api/v1/pyload/manual"
+                        scope = {"job_id": job_id, "owner_id": owner}
+                        other = {**scope, "owner_id": "other-owner"}
+                        async with control.client() as client:
+                            assert (await client.post(prefix + "/task", json=scope)).status_code == 401
+                            assert (await client.post(prefix + "/task", json=other, headers=control.headers)).status_code == 404
+                            assert (await client.post(prefix + "/waiting", json={"owner_id": "other-owner"}, headers=control.headers)).json() == []
+                            waiting = await client.post(prefix + "/waiting", json={"owner_id": owner}, headers=control.headers)
+                            assert waiting.status_code == 200 and [row["job_id"] for row in waiting.json()] == [job_id]
+                            view = await client.post(prefix + "/task", json=scope, headers=control.headers)
+                            assert view.status_code == 200 and view.headers["Cache-Control"] == "no-store"
+                            body = view.json()
+                            assert body["image_mime"] == "image/png" and body["seconds_remaining"] > 0
+                            assert base64.b64decode(body["image_base64"], validate=True).startswith(b"\\x89PNG\\r\\n\\x1a\\n")
+                            answer = {**scope, "verification_id": body["verification_id"], "answer": "fixture-manual-answer"}
+                            denied = await client.post(prefix + "/answer", json={**answer, "owner_id": "other-owner"}, headers=control.headers)
+                            assert denied.status_code == 404
+                            response = await client.post(prefix + "/answer", json=answer, headers=control.headers)
+                            assert response.status_code == 200 and response.json() == {"accepted": True}
+                            assert (await client.post(prefix + "/answer", json=answer, headers=control.headers)).status_code == 404
+                        manual_answered = True
                     await asyncio.sleep(.2)
         finally:
             task.cancel()
@@ -144,6 +176,7 @@ async def verify_package_handoff(root, manager, settings, sessions):
             for active in tuple(worker._active):
                 active.cancel()
             await asyncio.gather(*worker._active, return_exceptions=True)
+        assert manual_answered == (owner is not None), "Expected actual owned manual wait before fixture completion"
         assert len(records) == 1 and records[0]["verified"] and requests
         if os.getenv("PYLOAD_ISOLATED_WEBDAV_SMOKE") == "1":
             from urllib.parse import urlsplit
@@ -169,6 +202,7 @@ async def verify_package_handoff(root, manager, settings, sessions):
             assert not list(settings.output_dir.iterdir()), "Unexpected local delivery"
             print("ACTUAL_PYLOAD_NEXTCLOUD_WEBDAV_READBACK=PASS", flush=True)
             print("ACTUAL_PYLOAD_OWNED_WORKER_WEBDAV_READBACK=PASS", flush=True)
+            print("ACTUAL_PYLOAD_OWNED_MANUAL_RESUME_WEBDAV=PASS", flush=True)
         else:
             destination = Path(records[0]["path"])
             assert destination.is_relative_to(settings.output_dir)
@@ -224,6 +258,10 @@ async def smoke():
         if webdav:
             from cryptography.fernet import Fernet
             assert os.getenv("PYLOAD_ISOLATED_PACKAGE_SMOKE") == "1"
+            fixture_plugin = profile / "plugins" / "downloaders" / "FixtureManualDownload.py"
+            fixture_plugin.parent.mkdir(parents=True, exist_ok=True)
+            assert not fixture_plugin.exists()
+            shutil.copyfile(ROOT / "scripts/fixtures/FixtureManualDownload.py", fixture_plugin)
             encryption_key = Fernet.generate_key().decode("ascii")
         else:
             encryption_key = None
@@ -280,7 +318,7 @@ async def smoke():
                 session.commit()
                 ids = [job.id for job in jobs]
             if os.getenv("PYLOAD_ISOLATED_PACKAGE_SMOKE") == "1":
-                await verify_package_handoff(root, manager, settings, sessions)
+                await verify_package_handoff(root, manager, settings, sessions, control)
             await asyncio.gather(*(manager.acquire("pyload", job) for job in ids))
             child = manager.services["pyload"].process
             assert manager.services["pyload"].users == set(ids)
