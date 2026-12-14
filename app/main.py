@@ -55,6 +55,7 @@ from app.security import SourceResolutionError, UnsafeUrlError, preflight_source
 from app.worker import ENGINE_DEFAULTS, ENGINE_DESCRIPTIONS, JobWorker, cobalt_original_settings
 from app.schemas import EnginePolicyIn, EnginePolicyOut, ProvidedCookieOut, ProvidedCookieDeletedOut
 from app.recording import can_request_stop, request_recording_stop
+from app.pyload_manual_gateway import PREFIX as PYLOAD_MANUAL_PREFIX, pyload_manual_router
 from app.telegram_gateway import PREFIX as TELEGRAM_CONNECTION_PREFIX, create_telegram_coordinator, telegram_router
 
 
@@ -120,6 +121,9 @@ def create_app(settings: Settings | None = None, start_worker: bool = True) -> F
             )
         # Pydantic's default error details include the original input. Never
         # echo malformed credentials (including arbitrary nested input).
+        if request.url.path.startswith(PYLOAD_MANUAL_PREFIX + "/"):
+            return JSONResponse(status_code=422, content={"detail": "Invalid manual challenge request"},
+                                headers={"Cache-Control": "no-store"})
         if request.url.path.startswith(TELEGRAM_CONNECTION_PREFIX + "/"):
             return JSONResponse(status_code=422, content={"detail": "Invalid Telegram connection request"},
                                 headers={"Cache-Control": "no-store"})
@@ -141,6 +145,7 @@ def create_app(settings: Settings | None = None, start_worker: bool = True) -> F
         return True
 
     app.include_router(telegram_router(telegram_coordinator, authenticate))
+    app.include_router(pyload_manual_router(config, service_manager, authenticate))
 
     @app.get("/healthz", tags=["system"])
     def healthz():
