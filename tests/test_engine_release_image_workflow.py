@@ -55,10 +55,18 @@ def test_compose_acceptance_uses_exact_candidate_image_not_a_rebuild():
     launch = next(s for s in steps if s.get("name") == "Launch disposable Nextcloud and candidate downloader")["run"]
     promote = next(s for s in steps if s.get("id") == "promote")["run"]
     assert "ACCEPTED_CANDIDATE_IMAGE_ID" in build
-    assert "up -d --no-build" in launch
-    assert "up -d --build" not in launch
-    assert "docker tag downloader-server:engine-candidate downloader-server:local" in launch
-    assert ".Image" in launch and "ACCEPTED_CANDIDATE_IMAGE_ID" in launch
+    assert 'scripts/start_accepted_engine_compose.sh downloader-server:engine-candidate "$ACCEPTED_CANDIDATE_IMAGE_ID"' in launch
+    helper = (ROOT / "scripts/start_accepted_engine_compose.sh").read_text()
+    assert "up -d --no-build" in helper
+    assert "up -d --build" not in helper
+    assert 'docker tag "$candidate" downloader-server:local' in helper
+    assert ".Image" in helper and "$accepted_id" in helper
+    assert helper.index('docker image inspect') < helper.index("up -d --no-build")
+    e2e = yaml.safe_load((ROOT / ".github/workflows/live-nextcloud-e2e.yml").read_text())
+    actual = next(s for s in e2e["jobs"]["live-webdav"]["steps"]
+                  if s.get("name") == "Start disposable Nextcloud and Downloader Server containers")["run"]
+    assert 'scripts/start_accepted_engine_compose.sh downloader-server:local "$ACCEPTED_CANDIDATE_IMAGE_ID"' in actual
+    assert 'scripts/start_accepted_engine_compose.sh downloader-server:local "$bogus"' in actual
     assert promote.index('git rev-parse "$candidate_sha^"') < promote.index("gh pr merge")
 
 
