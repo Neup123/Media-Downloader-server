@@ -208,6 +208,7 @@ paths:
                 max_entries: { type: integer, minimum: 1, maximum: 100, default: 50 }
                 offset: { type: integer, minimum: 0, maximum: 100000, default: 0, description: Zero-based source offset. Explicit gallery-dl requests are limited to offset 1000. }
                 engine: { type: string, enum: [yt-dlp, gallery-dl], default: yt-dlp, description: Explicit extractor; gallery-dl accepts public unauthenticated flat galleries only. }
+                allow_original_fallback: { type: boolean, default: false, description: Client supports the original-attachment result; only guarded enabled cobalt with cookie-free default settings and a typed unsupported or not-media primary failure may return it. }
                 owner_id: { type: [string, 'null'], minLength: 1, maxLength: 255, default: null, description: Trusted signed-gateway identity only. }
                 cookies_file: { type: [string, 'null'], minLength: 1, maxLength: 128, default: null, description: Trusted gateway-selected owner-scoped cookie filename for yt-dlp only. }
             example: {url: 'https://example.org/video', max_entries: 20, offset: 0}
@@ -224,6 +225,10 @@ paths:
             timestamps and live fields are null, not generated placeholders.
             has_more and next_offset support subsequent bounded pages. Flat
             playlists can omit metadata even when a detail extractor has it.
+            An opted-in original result reports only a resolved single post and
+            its item count, with no claimed media formats or selectable entries.
+            Actual submission still uses yt-dlp with default options; its guarded
+            worker fallback rechecks admission and may fail independently.
           content:
             application/json:
               schema: { $ref: '#/components/schemas/MediaPreviewOut' }
@@ -1339,7 +1344,8 @@ components:
         extractor: { type: string }
         recording_engine: { type: [string, 'null'], enum: [streamlink, null], description: Present only for an enabled recording engine and a positively identified live provider page. }
         bbdown_engine: { type: [string, 'null'], enum: [bbdown, null], description: Present only for an enabled BBDown engine and a playlist whose same-video page indices were verified. }
-        kind: { type: string, enum: [playlist, video] }
+        kind: { type: string, enum: [playlist, video, original] }
+        original_item_count: { type: [integer, 'null'], minimum: 1, maximum: 20, description: Present only for an original-attachment fallback; not a playlist selection. }
         entry_count: { type: [integer, 'null'], minimum: 0 }
         entries: { type: array, items: { $ref: '#/components/schemas/PreviewEntryOut' } }
         formats: { type: array, items: { $ref: '#/components/schemas/PreviewFormatOut' } }
