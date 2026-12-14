@@ -174,11 +174,13 @@ def test_candidate_worker_never_admitted_by_production_env(monkeypatch, tmp_path
     from app.engine_gate import pyload_isolated_worker_allowed
     monkeypatch.setenv("DATA_DIR", str(tmp_path))
     monkeypatch.setenv("PYLOAD_ISOLATED_CANDIDATE_WORKER", "true")
+    monkeypatch.setenv("PYLOAD_ISOLATED_FIXTURE_OWNER", "admin")
     monkeypatch.setenv("PYLOAD_API_KEY", "pl_fixture_only")
     monkeypatch.setenv("PYLOAD_SHARED_ROOT", str(tmp_path))
     monkeypatch.setenv("PYLOAD_COMMAND", '["pyload"]')
     settings = Settings.from_env()
     assert not settings.pyload_isolated_candidate_worker
+    assert settings.pyload_isolated_fixture_owner is None
     assert not pyload_isolated_worker_allowed(settings)
 
 
