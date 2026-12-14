@@ -24,13 +24,9 @@ def test_automatic_engine_release_publishes_image_before_annotated_release():
         'test "$(git rev-parse HEAD)" = "$merged_sha"',
         'docker manifest inspect "$IMAGE:$version"',
         'git diff --exit-code "$candidate_sha" "$merged_sha" --',
-        'docker build --pull=false --network none',
-        'FROM downloader-server:engine-candidate',
-        '.RootFS.Layers',
+        'scripts/label_accepted_engine_image.sh downloader-server:engine-candidate',
         'Cannot establish registry tag absence; refusing publication',
         'test "$(docker image inspect --format \'{{.Id}}\' "$digest_ref")" = "$release_id"',
-        'docker build --pull',
-        'org.opencontainers.image.revision=$merged_sha',
         'docker login ghcr.io',
         'docker push "$IMAGE:$version"',
         'docker pull "$IMAGE:$version"',
@@ -43,7 +39,11 @@ def test_automatic_engine_release_publishes_image_before_annotated_release():
     assert script.index('docker pull "$digest_ref"') < script.index('gh release create "$tag"')
     assert script.index('docker login ghcr.io') < script.index('docker manifest inspect "$IMAGE:$version"') < script.index('docker push "$IMAGE:$version"')
     assert script.index('git diff --exit-code "$candidate_sha" "$merged_sha" --') < script.index('docker push "$IMAGE:$version"')
-    assert script.index(".RootFS.Layers") < script.index('docker push "$IMAGE:$version"')
+    assert script.index("scripts/label_accepted_engine_image.sh") < script.index('docker push "$IMAGE:$version"')
+    helper = (ROOT / "scripts/label_accepted_engine_image.sh").read_text()
+    for required in ("docker build --pull=false --network none", "FROM %s", ".RootFS.Layers", "org.opencontainers.image.revision=$source_sha"):
+        assert required in helper
+    assert helper.index('test "$(docker image inspect') < helper.index("docker build")
     assert "engine-update-release.md" in script
     assert 'Verified OCI image digest:' in script
 
