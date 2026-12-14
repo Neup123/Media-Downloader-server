@@ -25,8 +25,10 @@ or contact a paid service.
 
 Remaining promotion requirements: security and license/source-distribution
 review of the prerelease and dependencies, production-safe preflight of an
-owner-provisioned profile, actual egress gate, hoster adapter and positive
-authorized provider readback, captcha/manual flow, and per-hoster accounts.
+owner-provisioned profile, actual target egress gate, positive authorized hoster readback and per-hoster
+accounts, plus production admission. The isolated package adapter and owned
+synthetic manual-image flow described below are implemented; they do not
+establish these promotion requirements.
 This harness is intentionally not referenced by production Compose or the
 job-engine registry.
 
@@ -124,8 +126,10 @@ stop. Lookups recheck the authenticated owner against the canonical Job,
 current process, live mode/lease, and active non-cancelled state. Ownerless
 fixture jobs cannot resolve a binding. No database or public response gains
 these upstream identifiers, and the registry remains closed. The actual
-isolated package smoke asserts registration and revocation. A real daemon
-manual-task API, signed Nextcloud answer route and notification remain open.
+isolated package smoke asserts registration and revocation. The subsequent
+private manual-task API, signed Nextcloud answer route and candidate
+notification boundary are implemented in later slices; actual provider and
+production UI acceptance remain open.
 
 ## Private candidate manual-image boundary
 
@@ -175,9 +179,12 @@ workflow covers the gateway HTTP schema and redacted failures using
 controlled manager fixtures. Nextcloud's gateway tests and disposable
 AppAPI checks cover signed forwarding and general installation; they do
 not demonstrate an actual provider challenge through the native UI.
-A combined live manual challenge through every layer, UI/notification
-acceptance, external authorized hoster and premium-account acceptance, and
-production admission remain outstanding.
+The actual owned synthetic manual-answer resume and verified disposable
+WebDAV transfer are exercised together in the Core candidate workflow. The
+separate signed Nextcloud gateway and notification fixture do not prove a
+combined live provider challenge through the native browser. External
+authorized hoster and premium-account acceptance, native UI acceptance,
+and production admission remain outstanding.
 
 ### Worker verification state (candidate only)
 
