@@ -134,5 +134,35 @@ authentication run against a generated disposable profile; two dummy tasks
 with identical source URLs test denial, separate responses and replay.
 The real isolated daemon smoke also confirms the private listener rejects
 unauthenticated requests. These routes are not installed in production,
-not exposed to Nextcloud, and do not implement any solver. Live provider,
-Core-to-daemon gateway, signed UI and notification acceptance remain open.
+not exposed directly to Nextcloud, and do not implement any solver.
+
+## Trusted Core and signed Nextcloud gateway
+
+Core #338 and #340 implement the candidate transport and trusted-server
+HTTP boundary; Nextcloud #357 implements the signed-user forwarding boundary.
+The private daemon routes remain loopback-only. Core exposes
+`POST /api/v1/pyload/manual/task` and `POST /api/v1/pyload/manual/answer`
+only when the existing isolated-worker predicate passes. The trusted server
+must authenticate with the Core API key and derive `owner_id` from signed
+identity; a browser must never receive the Core key. Nextcloud's
+`/user/api/pyload/manual/{action}` derives the owner server-side. The
+task response contains an opaque verification ID, PNG/JPEG data and
+remaining seconds, not native package/file/task IDs. A successful answer
+acknowledges forwarding only, not provider acceptance or download completion.
+Expiry, revocation and one-use semantics stay in the existing service manager.
+
+Operators: there is no production control or supported public pyLoad
+download flow yet. Do not enable the isolated test configuration in a
+normal deployment or expose the daemon's private listener.
+
+Acceptance: the `pyLoad prerelease candidate` workflow covers the pinned
+actual daemon, private synthetic image-task contract, process lifecycle,
+local file and disposable WebDAV readback; its pull-request path filter
+includes both the trusted gateway and its transport tests. The main Test
+workflow covers the gateway HTTP schema and redacted failures using
+controlled manager fixtures. Nextcloud's gateway tests and disposable
+AppAPI checks cover signed forwarding and general installation; they do
+not demonstrate an actual provider challenge through the native UI.
+A combined live manual challenge through every layer, UI/notification
+acceptance, external authorized hoster and premium-account acceptance, and
+production admission remain outstanding.
