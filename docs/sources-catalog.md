@@ -6,7 +6,7 @@ A source-planning catalog organized **by what the user must provide** — not by
 
 - **One entry per source.** If a source works for free and an account merely unlocks more, it appears once, in the "account adds more" category, with the additions in parentheses after its name — never as two entries in two categories.
 - **Cookies** live in the cookie vault (user settings → Advanced), once per site, and are reused by every engine. "Cookies required" means the source will not download without them.
-- **"To verify at integration"** marks entries whose engine support or exact requirements are not certain yet. A merged candidate is not a generally released engine: pyLoad and cobalt have isolated candidate builds, Telegram has a guarded candidate, and musicdl is not bundled pending distribution permission and URL-only acceptance. Check the actual running engine inventory. Nothing in this catalog claims a source works until its engine integration has verified it.
+- **"To verify at integration"** marks entries whose engine support or exact requirements are not certain yet. A merged candidate is not a generally released engine: pyLoad and cobalt have isolated candidate builds, and Telegram has a guarded candidate. Check the actual running engine inventory. Nothing in this catalog claims a source works until its engine integration has verified it.
 - **Background services:** sources served by pyLoad or cobalt additionally need that service enabled by an administrator (opt-in, "Enable with caution" in Advanced settings).
 - Adult-only sources are not catalogued.
 
@@ -59,10 +59,6 @@ The account's cookies are provided once through the cookie vault; the additions 
 - [Bilibili](https://www.bilibili.com/) (account adds: member quality 1080p and above; a VIP account adds 4K) — BBDown. Public videos are free at anonymous quality.
 - [iQIYI](https://www.iqiyi.com/) (VIP account adds: VIP catalogue and quality) — you-get. Free catalogue is free (to verify at integration).
 - [Tencent Video](https://v.qq.com/) (VIP account adds: VIP catalogue and quality) — you-get. Free catalogue is free (to verify at integration).
-- [NetEase Cloud Music](https://music.163.com/) (account/VIP adds: licensed and higher-quality tracks) — musicdl (planned; distribution permission and provider acceptance unresolved).
-- [QQ Music](https://y.qq.com/) (VIP account adds: VIP-locked songs and quality) — musicdl (planned; distribution permission and provider acceptance unresolved).
-- [Kugou Music](https://www.kugou.com/) (account/VIP adds: locked tracks) — musicdl (planned; distribution permission and provider acceptance unresolved).
-- [Kuwo Music](https://www.kuwo.cn/) (account/VIP adds: locked tracks and lossless quality) — musicdl (planned; distribution permission and provider acceptance unresolved).
 
 ### File hosters (via pyLoad — background service, admin opt-in)
 
