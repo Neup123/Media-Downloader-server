@@ -13,11 +13,16 @@ on:
       - scripts/check_pyload_manual_api.py
       - scripts/run_pyload_candidate.py
       - app/background_services.py
+      - app/main.py
+      - app/pyload_manual_gateway.py
+      - openapi.yaml
       - app/engine_gate.py
       - app/config.py
       - app/worker.py
       - app/adapters/pyload_candidate.py
       - tests/test_pyload_candidate.py
+      - tests/test_pyload_manual_transport.py
+      - tests/test_pyload_manual_gateway.py
       - requirements.txt
       - .github/workflows/pyload-candidate.yml
   workflow_dispatch:
