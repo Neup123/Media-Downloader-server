@@ -695,3 +695,49 @@ def test_private_process_is_exclusive_and_never_implicitly_restarted(client, set
         finally:
             await manager.close()
     asyncio.run(run())
+
+
+def test_private_preview_exclusive_cleanup_and_no_job_identity(client, settings, monkeypatch):
+    from pathlib import Path
+    from app.adapters.cobalt_cookies import translate_cookie_export
+    url = "https://www.instagram.com/p/ABC_123/"
+    async def run():
+        manager, ids = setup_service(client, settings, grace=.05)
+        service = manager.services["cobalt"]
+        monkeypatch.setattr(manager, "cobalt_candidate_allowed", lambda: True)
+        start = manager._start
+        async def fixture_start(name, **kwargs):
+            await start(name, **kwargs)
+            if not service.cobalt_key:
+                manager._new_cobalt_key(service)
+        monkeypatch.setattr(manager, "_start", fixture_start)
+        entered, finish = asyncio.Event(), asyncio.Event()
+        async def probe(**kwargs):
+            assert service.cobalt_private.claim is service.inspection
+            assert not service.users
+            entered.set()
+            await finish.wait()
+            return ("photo",)
+        monkeypatch.setattr("app.adapters.cobalt_tunnel.inspect_cobalt_post", probe)
+        payload = translate_cookie_export(url, b"# Netscape HTTP Cookie File\n.instagram.com\tTRUE\t/\tTRUE\t0\tfixture\tdummy\n")
+        try:
+            task = asyncio.create_task(manager.inspect_cobalt(url, cookie_payload=payload))
+            await asyncio.wait_for(entered.wait(), 10)
+            child = service.process
+            private_path = Path(service.cobalt_private.directory.name)
+            await manager.reconcile()
+            assert child.returncode is None and private_path.exists()
+            with pytest.raises(RuntimeError):
+                await manager.inspect_cobalt(url)
+            waiting = asyncio.create_task(manager.acquire("cobalt", ids[0]))
+            await asyncio.sleep(.2)
+            assert not waiting.done()
+            finish.set()
+            assert await asyncio.wait_for(task, 10) == ("photo",)
+            assert not private_path.exists() and child.returncode is not None
+            await asyncio.wait_for(waiting, 10)
+            assert service.cobalt_private is None and service.process is not child
+            await manager.release("cobalt", ids[0])
+        finally:
+            await manager.close()
+    asyncio.run(run())

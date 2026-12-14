@@ -193,3 +193,47 @@ def test_original_fallback_never_downgrades_selected_or_provided_credentials(cli
         assert response.status_code == 422, response.text
         assert response.json()["reason_code"] == "unsupported_domain"
     assert len(used) == 2 and all(not path.exists() for path in used)
+
+
+def test_original_fallback_reuses_exact_owner_or_provided_private_scope(client, auth_headers, monkeypatch):
+    site = "www.instagram.com"
+    source = "https://www.instagram.com/p/ABC_123/"
+    filename = name("alice", site)
+    content = b"# Netscape HTTP Cookie File\n.instagram.com\tTRUE\t/\tTRUE\t0\tfixture\tpersonal\n"
+    provided = content.replace(b"personal", b"provided")
+    for route, data in (("/api/v1/cookies/" + filename, content),
+                        ("/api/v1/provided-cookies/" + site, provided)):
+        assert client.put(route, headers=auth_headers, json={
+            "content_base64": base64.b64encode(data).decode(),
+        }).status_code == 200
+    seen = []
+    reason = "unsupported_domain"
+
+    async def primary(url, *, max_entries, offset, cookie_file=None):
+        assert cookie_file.read_bytes() in {content, provided}
+        raise PreviewError("fixture primary", reason)
+
+    async def private(self, url, *, cookie_payload=None):
+        assert url == source and cookie_payload is not None
+        seen.append(cookie_payload)
+        return ("photo", "video")
+
+    monkeypatch.setattr("app.main.preflight_source_dns", lambda _: None)
+    monkeypatch.setattr("app.main.inspect_ytdlp", primary)
+    monkeypatch.setattr("app.background_services.BackgroundServices.inspect_cobalt", private)
+    base = {"url": source, "owner_id": "alice", "allow_original_fallback": True}
+    for extra, expected in (({"cookies_file": filename}, "personal"), ({}, "provided")):
+        result = client.post("/api/v1/preview", headers=auth_headers, json={**base, **extra})
+        assert result.status_code == 200, result.text
+        assert result.json()["kind"] == "original" and result.json()["original_item_count"] == 2
+        assert seen[-1] == {"instagram": ["fixture=" + expected]}
+        assert "fixture=" not in result.text and result.json()["thumbnail"] is None
+    for extra in ({"allow_original_fallback": False}, {"offset": 1},
+                  {"owner_id": "bob", "cookies_file": filename}):
+        response = client.post("/api/v1/preview", headers=auth_headers, json={**base, **extra})
+        assert response.status_code == 422
+    reason = "cookie_auth_required"
+    denied = client.post("/api/v1/preview", headers=auth_headers,
+                         json={**base, "cookies_file": filename})
+    assert denied.json()["reason_code"] == "cookie_auth_required"
+    assert len(seen) == 2

@@ -81,7 +81,8 @@ class PyloadManualTask:
 class CobaltPrivateLease:
     # One verified Core job owns an entire process generation and its
     # temporary HOME/cookie directory. No credential data in repr/logs.
-    job_id: str
+    # A string is a verified Job ID; a unique object is a bounded inspection.
+    claim: str | object = field(repr=False)
     directory: tempfile.TemporaryDirectory = field(repr=False)
 
 
@@ -179,10 +180,13 @@ class BackgroundServices:
         lease = service.cobalt_private
         if lease is not None:
             lease.directory.cleanup()
-            service.users.discard(lease.job_id)
+            if isinstance(lease.claim, str):
+                service.users.discard(lease.claim)
+            elif service.inspection is lease.claim:
+                service.inspection = None
             service.cobalt_private = None
 
-    def _new_cobalt_private(self, service, job_id, payload):
+    def _new_cobalt_private(self, service, claim, payload):
         if service.cobalt_private is not None or service.process is not None or service.has_leases:
             raise RuntimeError("Exclusive cobalt process required")
         directory = tempfile.TemporaryDirectory(prefix="cobalt-private-job-")
@@ -191,7 +195,7 @@ class BackgroundServices:
             fd = os.open(path, os.O_CREAT | os.O_EXCL | os.O_WRONLY, 0o600)
             with os.fdopen(fd, "w", encoding="utf-8") as file:
                 json.dump(payload, file)
-            lease = CobaltPrivateLease(job_id, directory)
+            lease = CobaltPrivateLease(claim, directory)
             service.cobalt_private = lease
             return lease
         except BaseException:
@@ -228,11 +232,11 @@ class BackgroundServices:
         """Only an admitted live job lease may obtain its ephemeral API key."""
         service = self.services["cobalt"]
         if (job_id not in service.users or not self._cobalt_live(service)
-                or (service.cobalt_private is not None and service.cobalt_private.job_id != job_id)):
+                or (service.cobalt_private is not None and service.cobalt_private.claim != job_id)):
             raise RuntimeError("Authenticated cobalt service lease required")
         return service.cobalt_key
 
-    async def inspect_cobalt(self, url):
+    async def inspect_cobalt(self, url, *, cookie_payload=None):
         """One bounded, guarded read-only lease, with no Job or progress writes.
 
         The inspection slot is absent -> held -> absent. The manager owns all
@@ -247,17 +251,29 @@ class BackgroundServices:
         token = object()
         try:
             async with asyncio.timeout(self.readiness_timeout + 35):
-                async with service.lock:
-                    if (self.closed or self.mode("cobalt") == ServiceMode.OFF
-                            or service.inspection is not None or service.cobalt_private is not None
-                            or not self.cobalt_candidate_allowed()):
-                        raise RuntimeError("cobalt inspection unavailable")
-                    service.inspection = token
-                    await self._prepare_lease_locked("cobalt")
-                    if not self._cobalt_live(service):
-                        raise RuntimeError("Authenticated cobalt service lease required")
-                    process = service.process
-                    key = service.cobalt_key
+                while True:
+                    async with service.lock:
+                        if (self.closed or self.mode("cobalt") == ServiceMode.OFF
+                                or not self.cobalt_candidate_allowed()):
+                            raise RuntimeError("cobalt inspection unavailable")
+                        if cookie_payload is None:
+                            if service.inspection is not None or service.cobalt_private is not None:
+                                raise RuntimeError("cobalt inspection unavailable")
+                            service.inspection = token
+                            await self._prepare_lease_locked("cobalt")
+                        elif not service.has_leases and service.cobalt_private is None:
+                            await self._reserve_cobalt_private_locked(token, cookie_payload)
+                        else:
+                            # Private preview never joins a download or a public
+                            # preview process; its existing deadline bounds contention.
+                            pass
+                        if service.inspection is token:
+                            if not self._cobalt_live(service):
+                                raise RuntimeError("Authenticated cobalt service lease required")
+                            process = service.process
+                            key = service.cobalt_key
+                            break
+                    await asyncio.sleep(.1)
                 result = await inspect_cobalt_post(
                     url=url, base_url=self.settings.cobalt_api_url, api_key=key,
                 )
@@ -265,12 +281,20 @@ class BackgroundServices:
                     if (service.inspection is not token or service.process is not process
                             or service.cobalt_key != key or not self._cobalt_live(service)):
                         raise RuntimeError("cobalt inspection revoked")
+                    if cookie_payload is not None:
+                        # Release and verify cleanup before exposing the count.
+                        await self._stop("cobalt")
+                        if service.cobalt_private is not None or service.process is not None:
+                            raise RuntimeError("Private cobalt inspection cleanup not verified")
                     return result
         finally:
             async with service.lock:
                 if service.inspection is token:
                     service.inspection = None
-                    self._schedule_idle_stop_locked("cobalt")
+                    if service.cobalt_private is not None and service.cobalt_private.claim is token:
+                        await self._stop("cobalt")
+                    else:
+                        self._schedule_idle_stop_locked("cobalt")
 
     def pyload_candidate_authorization(self, job_id):
         """Only the isolated worker's live lease may access the candidate key."""
@@ -623,10 +647,34 @@ class BackgroundServices:
                 self.phase(job_id, name, None)
             raise
 
+    async def _reserve_cobalt_private_locked(self, claim, payload):
+        """One writer for the private generation, for either job or inspection."""
+        service = self.services["cobalt"]
+        if service.has_leases or service.cobalt_private is not None:
+            raise RuntimeError("Exclusive cobalt process required")
+        if service.idle:
+            service.idle.cancel()
+            service.idle = None
+        await self._stop("cobalt")
+        if service.process is not None:
+            raise RuntimeError("Previous cobalt process not reaped")
+        lease = self._new_cobalt_private(service, claim, payload)
+        if isinstance(claim, str):
+            service.users.add(claim)
+        else:
+            service.inspection = claim
+        try:
+            await self._start("cobalt", cobalt_private=lease)
+            if not self._cobalt_live(service):
+                raise RuntimeError("Authenticated cobalt service lease required")
+        except BaseException:
+            await self._stop("cobalt")
+            raise
+
     async def acquire_cobalt_private(self, job_id, owner_id, url, payload):
         """Reserve an entire fresh process; never share a credential session.
 
-        The only reservation writer is this method under the service lock.
+        The shared reservation helper runs under the service lock.
         Ordinary leases drain before reservation. A failed stop quarantines
         the process until cleanup succeeds, rather than permitting reuse.
         """
@@ -648,20 +696,8 @@ class BackgroundServices:
                                 or job.status not in ENGINE_PROGRESS_STATUSES):
                             raise RuntimeError("Live owned cobalt fallback job required")
                     if not service.has_leases and service.cobalt_private is None:
-                        if service.idle:
-                            service.idle.cancel()
-                            service.idle = None
-                        await self._stop("cobalt")
-                        if service.process is not None:
-                            raise RuntimeError("Previous cobalt process not reaped")
-                        lease = self._new_cobalt_private(service, job_id, payload)
-                        try:
-                            await self._start("cobalt", cobalt_private=lease)
-                            service.users.add(job_id)
-                            return self.cobalt_authorization(job_id)
-                        except BaseException:
-                            await self._stop("cobalt")
-                            raise
+                        await self._reserve_cobalt_private_locked(job_id, payload)
+                        return self.cobalt_authorization(job_id)
                 await asyncio.sleep(.1)
         except BaseException:
             if job_id not in service.users:
@@ -673,7 +709,7 @@ class BackgroundServices:
         service = self.services[name]
         async with service.lock:
             private = service.cobalt_private if name == "cobalt" else None
-            owns_private = private is not None and private.job_id == job_id
+            owns_private = private is not None and private.claim == job_id
             revoked = private_key is not None and (
                 not owns_private or service.cobalt_key != private_key or not self._cobalt_live(service))
             service.users.discard(job_id)
@@ -802,7 +838,7 @@ class BackgroundServices:
             if name == "cobalt" and service.cobalt_private is not None:
                 async with service.lock:
                     if (service.cobalt_private is not None
-                            and (not service.users or not service.process
+                            and (not service.has_leases or not service.process
                                  or service.process.returncode is not None)):
                         await self._stop(name)
                 continue
