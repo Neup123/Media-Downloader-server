@@ -184,13 +184,7 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          # Exercise the exact image built above; do not rebuild during Compose up.
-          test "$(docker image inspect --format '{{.Id}}' downloader-server:engine-candidate)" = "$ACCEPTED_CANDIDATE_IMAGE_ID"
-          docker tag downloader-server:engine-candidate downloader-server:local
-          docker compose --env-file .env.e2e -f compose.yaml -f compose.integration.yaml up -d --no-build 2>&1 | tee engine-update-compose.log
-          container_id=$(docker compose --env-file .env.e2e -f compose.yaml -f compose.integration.yaml ps -q downloader-server)
-          test -n "$container_id"
-          test "$(docker inspect --format '{{.Image}}' "$container_id")" = "$ACCEPTED_CANDIDATE_IMAGE_ID"
+          bash scripts/start_accepted_engine_compose.sh downloader-server:engine-candidate "$ACCEPTED_CANDIDATE_IMAGE_ID" 2>&1 | tee engine-update-compose.log
 
       - name: Verify real downloads and delivered SHA-256 hashes in Nextcloud
         if: steps.detect.outputs.changed == 'true'
