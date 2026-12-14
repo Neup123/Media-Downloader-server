@@ -23,6 +23,12 @@ def test_automatic_engine_release_publishes_image_before_annotated_release():
         'git switch --detach "$merged_sha"',
         'test "$(git rev-parse HEAD)" = "$merged_sha"',
         'docker manifest inspect "$IMAGE:$version"',
+        'git diff --exit-code "$candidate_sha" "$merged_sha" --',
+        'docker build --pull=false --network none',
+        'FROM downloader-server:engine-candidate',
+        '.RootFS.Layers',
+        'Cannot establish registry tag absence; refusing publication',
+        'test "$(docker image inspect --format \'{{.Id}}\' "$digest_ref")" = "$release_id"',
         'docker build --pull',
         'org.opencontainers.image.revision=$merged_sha',
         'docker login ghcr.io',
@@ -35,9 +41,25 @@ def test_automatic_engine_release_publishes_image_before_annotated_release():
     for text_snippet in required:
         assert text_snippet in script
     assert script.index('docker pull "$digest_ref"') < script.index('gh release create "$tag"')
-    assert script.index('docker manifest inspect "$IMAGE:$version"') < script.index('docker push "$IMAGE:$version"')
+    assert script.index('docker login ghcr.io') < script.index('docker manifest inspect "$IMAGE:$version"') < script.index('docker push "$IMAGE:$version"')
+    assert script.index('git diff --exit-code "$candidate_sha" "$merged_sha" --') < script.index('docker push "$IMAGE:$version"')
+    assert script.index(".RootFS.Layers") < script.index('docker push "$IMAGE:$version"')
     assert "engine-update-release.md" in script
     assert 'Verified OCI image digest:' in script
+
+
+def test_compose_acceptance_uses_exact_candidate_image_not_a_rebuild():
+    workflow = yaml.safe_load((ROOT / ".github/workflows/pinned-engine-updates.yml").read_text())
+    steps = workflow["jobs"]["candidate-gate"]["steps"]
+    build = next(s for s in steps if s.get("name") == "Compile the production image with candidate engine versions")["run"]
+    launch = next(s for s in steps if s.get("name") == "Launch disposable Nextcloud and candidate downloader")["run"]
+    promote = next(s for s in steps if s.get("id") == "promote")["run"]
+    assert "ACCEPTED_CANDIDATE_IMAGE_ID" in build
+    assert "up -d --no-build" in launch
+    assert "up -d --build" not in launch
+    assert "docker tag downloader-server:engine-candidate downloader-server:local" in launch
+    assert ".Image" in launch and "ACCEPTED_CANDIDATE_IMAGE_ID" in launch
+    assert promote.index('git rev-parse "$candidate_sha^"') < promote.index("gh pr merge")
 
 
 def test_rehearsal_cannot_publish_engine_image_or_release():
