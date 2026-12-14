@@ -21,6 +21,9 @@ def test_default_and_unauthenticated_denied(client, auth_headers, monkeypatch):
         pytest.fail("disabled or unauthenticated route reached manager")
     monkeypatch.setattr(BackgroundServices, "read_pyload_manual_task", never)
     monkeypatch.setattr(BackgroundServices, "answer_pyload_manual_task", never)
+    monkeypatch.setattr(BackgroundServices, "list_pyload_manual_waiting", never)
+    assert client.post(PREFIX + "/waiting", json={"owner_id": "alice"}).status_code == 401
+    assert client.post(PREFIX + "/waiting", json={"owner_id": "alice"}, headers=auth_headers).status_code == 404
     body = {**SCOPE, "verification_id": TOKEN, "answer": "human"}
     assert client.post(PREFIX + "/task", json=SCOPE).status_code == 401
     assert client.post(PREFIX + "/answer", json=body).status_code == 401
@@ -151,7 +154,14 @@ def test_http_gateway_reaches_real_owner_binding_and_private_transport(settings,
 
                 assert (await post("task", scope, {})).status_code == 401
                 assert (await post("task", {**scope, "owner_id": "bob"})).status_code == 404
+                assert (await post("waiting", {"owner_id": "bob"})).json() == []
+                assert (await post("waiting", scope)).status_code == 422
                 assert not calls
+                pending = await post("waiting", {"owner_id": "alice"})
+                assert pending.status_code == 200 and pending.headers["cache-control"] == "no-store"
+                row, = pending.json()
+                assert set(row) == {"job_id", "seconds_remaining"}
+                assert row["job_id"] == job_id and 1 <= row["seconds_remaining"] <= 60
                 first = await post("task", scope)
                 assert first.status_code == 200 and first.headers["cache-control"] == "no-store"
                 view = first.json()
@@ -166,10 +176,12 @@ def test_http_gateway_reaches_real_owner_binding_and_private_transport(settings,
                 assert next(result for result in results if result.status_code == 200).json() == {"accepted": True}
                 assert calls.count("/core-candidate/manual/answer") == 1
                 assert (await post("task", scope)).status_code == 404
+                assert (await post("waiting", {"owner_id": "alice"})).json() == []
                 await manager.bind_pyload_package(job_id, None)
                 before = len(calls)
                 assert (await post("task", scope)).status_code == 404
                 assert (await post("answer", answer)).status_code == 404
+                assert (await post("waiting", {"owner_id": "alice"})).json() == []
                 assert len(calls) == before
         finally:
             service.process = None
