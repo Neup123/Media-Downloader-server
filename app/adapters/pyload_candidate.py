@@ -246,7 +246,7 @@ def _remove_completed_source(shared_root, label, name, identity):
 
 async def run_pyload_candidate(*, url: str, api_url: str, api_key: str, shared_root: Path,
                                workdir: Path, on_progress, on_log, is_cancelled,
-                               poll_interval=2.0, transport=None) -> list[Path]:
+                               poll_interval=2.0, transport=None, on_owned_package=None) -> list[Path]:
     """One file, one owned package, one cleanup; no captcha/account actions.
 
     Only used by disposable candidate validation. A deployment egress policy,
@@ -270,6 +270,7 @@ async def run_pyload_candidate(*, url: str, api_url: str, api_key: str, shared_r
     fid = None
     output = None
     owned = False
+    bound = False
     complete = False
     async with httpx.AsyncClient(headers={"X-API-Key": api_key}, trust_env=False,
                                  follow_redirects=False, timeout=15, transport=transport) as client:
@@ -288,6 +289,9 @@ async def run_pyload_candidate(*, url: str, api_url: str, api_key: str, shared_r
             if package.get("dest") != 0 or row.get("url") != source:
                 raise _fail("pyLoad collector did not preserve the requested input")
             fid = row["fid"]
+            if on_owned_package is not None:
+                bound = True
+                await on_owned_package((identifier, fid, label))
             if await is_cancelled():
                 raise asyncio.CancelledError
             await api.call("POST", "push_to_queue", json={"package_id": identifier})
@@ -301,6 +305,9 @@ async def run_pyload_candidate(*, url: str, api_url: str, api_key: str, shared_r
                 row = _link(package, identifier, fid)
                 status = row["status"]
                 if status == 0:
+                    if bound:
+                        await on_owned_package(None)
+                        bound = False
                     output, identity = await _handoff(shared_root, label, row, workdir, is_cancelled)
                     break
                 if status in REJECTED:
@@ -319,23 +326,28 @@ async def run_pyload_candidate(*, url: str, api_url: str, api_key: str, shared_r
             complete = True
             return [output]
         finally:
-            if owned:
-                snapshot = None
-                if fid is not None:
+            try:
+                if bound:
+                    # Even a failed registration may have acquired a binding.
+                    await on_owned_package(None)
+            finally:
+                if owned:
+                    snapshot = None
+                    if fid is not None:
+                        try:
+                            package = await asyncio.wait_for(api.package(identifier, label), timeout=10)
+                            snapshot = _snapshot_failed_source(shared_root, label, _link(package, identifier, fid))
+                        except (Exception, asyncio.CancelledError):
+                            await on_log("pyLoad failed-source identity could not be verified; retained residual files")
                     try:
-                        package = await asyncio.wait_for(api.package(identifier, label), timeout=10)
-                        snapshot = _snapshot_failed_source(shared_root, label, _link(package, identifier, fid))
+                        # No unbounded shield or persistent orphaned task.
+                        await asyncio.wait_for(api.delete_owned(identifier, label), timeout=20)
+                        if snapshot is not None:
+                            name, identity = snapshot
+                            _remove_completed_source(shared_root, label, name, identity)
                     except (Exception, asyncio.CancelledError):
-                        await on_log("pyLoad failed-source identity could not be verified; retained residual files")
-                try:
-                    # No unbounded shield or persistent orphaned task.
-                    await asyncio.wait_for(api.delete_owned(identifier, label), timeout=20)
-                    if snapshot is not None:
-                        name, identity = snapshot
-                        _remove_completed_source(shared_root, label, name, identity)
-                except (Exception, asyncio.CancelledError):
-                    await on_log("pyLoad owned-package cleanup could not be verified")
-            elif identifier is not None and not complete and output is None:
-                await on_log("pyLoad package ownership or cleanup was not confirmed")
-            if output is not None and not complete:
-                output.unlink(missing_ok=True)
+                        await on_log("pyLoad owned-package cleanup could not be verified")
+                elif identifier is not None and not complete and output is None:
+                    await on_log("pyLoad package ownership or cleanup was not confirmed")
+                if output is not None and not complete:
+                    output.unlink(missing_ok=True)

@@ -22,7 +22,7 @@ from uuid import uuid4
 import httpx
 
 from app.db import EngineSetting, Job, append_log, utcnow
-from app.job_states import TERMINAL_STATUSES, transition_job
+from app.job_states import ENGINE_PROGRESS_STATUSES, TERMINAL_STATUSES, transition_job
 
 ENGINES = frozenset({"pyload", "cobalt"})
 
@@ -58,6 +58,16 @@ def service_mode(session, name):
     return ServiceMode(mode) if isinstance(mode, str) and mode in MODES else ServiceMode.OFF
 
 
+@dataclass(frozen=True)
+class PyloadPackageBinding:
+    # Bound to a process object, not a reusable PID or daemon task number.
+    process: object = field(repr=False)
+    owner_id: str | None = field(repr=False)
+    package_id: int
+    file_id: int
+    label: str
+
+
 @dataclass
 class Service:
     lock: asyncio.Lock = field(default_factory=asyncio.Lock)
@@ -74,6 +84,7 @@ class Service:
     applied_mode: ServiceMode = ServiceMode.OFF
     cobalt_key: str | None = field(default=None, repr=False)
     cobalt_key_dir: tempfile.TemporaryDirectory | None = field(default=None, repr=False)
+    pyload_bindings: dict[str, PyloadPackageBinding] = field(default_factory=dict, repr=False)
 
     @property
     def has_leases(self) -> bool:
@@ -227,6 +238,62 @@ class BackgroundServices:
             raise RuntimeError("Authenticated isolated pyLoad service lease required")
         return self.settings.pyload_api_key
 
+    async def bind_pyload_package(self, job_id, identity):
+        """One process-local writer for the isolated adapter's verified package.
+
+        The callback supplies only the verified upstream identity; owner and
+        job state are read from Core. None revokes before cleanup.
+        """
+        service = self.services["pyload"]
+        async with service.lock:
+            if identity is None:
+                service.pyload_bindings.pop(job_id, None)
+                return
+            self.pyload_candidate_authorization(job_id)
+            package_id, file_id, label = identity
+            if (any(type(value) is not int or value <= 0 for value in (package_id, file_id))
+                    or not isinstance(label, str) or len(label) != 37
+                    or not label.startswith("core-")
+                    or any(ch not in "0123456789abcdef" for ch in label[5:])):
+                raise ValueError("Invalid owned pyLoad package identity")
+            if job_id in service.pyload_bindings or any(
+                binding.package_id == package_id or binding.file_id == file_id
+                for binding in service.pyload_bindings.values()
+            ):
+                raise RuntimeError("Duplicate live pyLoad package identity")
+            with self.sessions() as session:
+                job = session.get(Job, job_id)
+                if (job is None or job.engine != "pyload"
+                        or job.status not in ENGINE_PROGRESS_STATUSES or job.cancel_requested):
+                    raise RuntimeError("Live pyLoad job required")
+                service.pyload_bindings[job_id] = PyloadPackageBinding(
+                    service.process, job.owner_id, package_id, file_id, label)
+
+    async def owned_pyload_package(self, job_id, owner_id):
+        """Internal identity lookup only; no public task API or secrets.
+
+        A caller must first authenticate the owner. None deliberately denies
+        ownerless fixtures, other owners, cancelled jobs and stale processes.
+        """
+        if not isinstance(owner_id, str) or not owner_id:
+            return None
+        service = self.services["pyload"]
+        async with service.lock:
+            binding = service.pyload_bindings.get(job_id)
+            if (binding is None or binding.owner_id != owner_id
+                    or binding.process is not service.process):
+                return None
+            try:
+                self.pyload_candidate_authorization(job_id)
+            except RuntimeError:
+                return None
+            with self.sessions() as session:
+                job = session.get(Job, job_id)
+                if (job is None or job.owner_id != owner_id or job.engine != "pyload"
+                        or job.status not in ENGINE_PROGRESS_STATUSES or job.cancel_requested):
+                    return None
+            return binding.package_id, binding.file_id, binding.label
+
     async def ready(self, name):
         base, _, _ = self.endpoint(name)
         headers = {"X-API-Key": self.settings.pyload_api_key} if name == "pyload" else {}
@@ -292,6 +359,8 @@ class BackgroundServices:
             await self._stop(name)
             if service.process and service.process.returncode is None:
                 raise RuntimeError(f"The {'pyLoad' if name == 'pyload' else name} service did not start: previous process could not be stopped; see service_error")
+        if name == "pyload":
+            service.pyload_bindings.clear()
         service.transition(ServiceState.STARTING)
         service.error = None
         try:
@@ -360,6 +429,8 @@ class BackgroundServices:
 
     async def _stop(self, name, job_id=None):
         service = self.services[name]
+        if name == "pyload":
+            service.pyload_bindings.clear()
         process = service.process
         if not process:
             if name == "cobalt":
@@ -433,6 +504,8 @@ class BackgroundServices:
         service = self.services[name]
         async with service.lock:
             service.users.discard(job_id)
+            if name == "pyload":
+                service.pyload_bindings.pop(job_id, None)
             service.logs.discard(job_id)
             self.phase(job_id, name, None)
             self._schedule_idle_stop_locked(name, job_id)

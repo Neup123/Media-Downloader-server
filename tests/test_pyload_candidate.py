@@ -241,3 +241,43 @@ def test_failed_source_cleanup_preserves_unconfirmed_files(tmp_path, fault):
         assert (fixture.root / "original.bin").read_bytes() == DATA
     elif fault == "symlink":
         assert (fixture.root / "outside").read_bytes() == DATA
+
+@pytest.mark.parametrize("fault,cancel", [(None, False), ("failed", False), (None, True), ("multiple", False)])
+def test_verified_identity_bound_before_queue_and_revoked_before_cleanup(tmp_path, fault, cancel):
+    events = []
+    async def binding(identity):
+        if identity is not None:
+            assert fixture.calls == ["add_package", "get_package_data"]
+            assert identity == (7, 9, fixture.label)
+        else:
+            assert "delete_packages" not in fixture.calls
+        events.append(identity)
+    fixture, _, _, run = exercise(tmp_path, fault, cancel, on_owned_package=binding)
+    if cancel:
+        with pytest.raises(asyncio.CancelledError):
+            asyncio.run(run())
+    elif fault:
+        with pytest.raises(EngineFailure):
+            asyncio.run(run())
+    else:
+        asyncio.run(run())
+    assert events == ([] if fault == "multiple" else [(7, 9, fixture.label), None])
+
+
+@pytest.mark.parametrize("fail_at", ["register", "revoke"])
+def test_binding_failure_does_not_skip_owned_cleanup(tmp_path, fail_at):
+    events = []
+    async def binding(identity):
+        events.append(identity)
+        if (identity is None) == (fail_at == "revoke"):
+            raise RuntimeError("fixture binding failure")
+    fixture, work, _, run = exercise(tmp_path, on_owned_package=binding)
+    with pytest.raises(RuntimeError, match="fixture binding failure"):
+        asyncio.run(run())
+    assert events[0] == (7, 9, fixture.label)
+    assert events[-1] is None
+    assert fixture.deleted
+    assert not list(work.iterdir())
+    assert not (fixture.root / fixture.label).exists()
+    if fail_at == "register":
+        assert "push_to_queue" not in fixture.calls
