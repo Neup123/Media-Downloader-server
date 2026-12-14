@@ -109,3 +109,14 @@ production activation is included. The next integration must bind these
 upstream identities to Core's authenticated job owner, retain exclusive
 service control, and enforce expiry and revocation before exposing any
 manual challenge. The hook is not installed by the production build.
+
+The Core worker now registers the exact collector-verified package, file and
+random label before queue admission, through the existing service lease.
+Binding state is absent -> bound -> absent; only the service manager writes
+it under its lock, revoking before handoff/cleanup, lease release and process
+stop. Lookups recheck the authenticated owner against the canonical Job,
+current process, live mode/lease, and active non-cancelled state. Ownerless
+fixture jobs cannot resolve a binding. No database or public response gains
+these upstream identifiers, and the registry remains closed. The actual
+isolated package smoke asserts registration and revocation. A real daemon
+manual-task API, signed Nextcloud answer route and notification remain open.

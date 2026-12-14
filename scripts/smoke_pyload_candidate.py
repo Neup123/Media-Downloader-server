@@ -89,6 +89,19 @@ async def verify_package_handoff(root, manager, settings, sessions):
     thread.start()
     worker = JobWorker(sessions, settings)
     worker.services = manager
+    observed_bindings = []
+    original_binding = manager.bind_pyload_package
+    async def verify_binding(job_id, identity):
+        await original_binding(job_id, identity)
+        if identity is not None:
+            binding = manager.services['pyload'].pyload_bindings[job_id]
+            assert (binding.package_id, binding.file_id, binding.label) == identity
+            assert binding.owner_id is None
+            assert await manager.owned_pyload_package(job_id, 'other-owner') is None
+        else:
+            assert job_id not in manager.services['pyload'].pyload_bindings
+        observed_bindings.append(identity)
+    manager.bind_pyload_package = verify_binding
     try:
         url = f"http://{address}:{server.server_port}/fixture.bin"
         with sessions() as session:
@@ -149,6 +162,9 @@ async def verify_package_handoff(root, manager, settings, sessions):
         assert hashlib.sha256(paths[0].read_bytes()).digest() == hashlib.sha256(payload).digest()
         assert not list(settings.pyload_shared_root.iterdir()), "Owned source folder remains after handoff"
         assert job_id not in manager.services["pyload"].users
+        assert job_id not in manager.services["pyload"].pyload_bindings
+        assert len(observed_bindings) == 2 and observed_bindings[0] is not None and observed_bindings[1] is None
+        print("ACTUAL_PYLOAD_CORE_PACKAGE_BINDING=PASS", flush=True)
         print("ACTUAL_PYLOAD_OWNED_SOURCE_CLEANUP=PASS", flush=True)
         print("ACTUAL_PYLOAD_PACKAGE_SHA256_AND_MANIFEST=PASS", flush=True)
         if os.getenv("PYLOAD_ISOLATED_WEBDAV_SMOKE") != "1":

@@ -246,7 +246,7 @@ def _remove_completed_source(shared_root, label, name, identity):
 
 async def run_pyload_candidate(*, url: str, api_url: str, api_key: str, shared_root: Path,
                                workdir: Path, on_progress, on_log, is_cancelled,
-                               poll_interval=2.0, transport=None) -> list[Path]:
+                               poll_interval=2.0, transport=None, on_owned_package=None) -> list[Path]:
     """One file, one owned package, one cleanup; no captcha/account actions.
 
     Only used by disposable candidate validation. A deployment egress policy,
@@ -270,6 +270,7 @@ async def run_pyload_candidate(*, url: str, api_url: str, api_key: str, shared_r
     fid = None
     output = None
     owned = False
+    bound = False
     complete = False
     async with httpx.AsyncClient(headers={"X-API-Key": api_key}, trust_env=False,
                                  follow_redirects=False, timeout=15, transport=transport) as client:
@@ -288,6 +289,9 @@ async def run_pyload_candidate(*, url: str, api_url: str, api_key: str, shared_r
             if package.get("dest") != 0 or row.get("url") != source:
                 raise _fail("pyLoad collector did not preserve the requested input")
             fid = row["fid"]
+            if on_owned_package is not None:
+                await on_owned_package((identifier, fid, label))
+                bound = True
             if await is_cancelled():
                 raise asyncio.CancelledError
             await api.call("POST", "push_to_queue", json={"package_id": identifier})
@@ -301,6 +305,9 @@ async def run_pyload_candidate(*, url: str, api_url: str, api_key: str, shared_r
                 row = _link(package, identifier, fid)
                 status = row["status"]
                 if status == 0:
+                    if bound:
+                        await on_owned_package(None)
+                        bound = False
                     output, identity = await _handoff(shared_root, label, row, workdir, is_cancelled)
                     break
                 if status in REJECTED:
@@ -319,6 +326,9 @@ async def run_pyload_candidate(*, url: str, api_url: str, api_key: str, shared_r
             complete = True
             return [output]
         finally:
+            if bound:
+                # Revoke the task identity before touching the upstream package.
+                await on_owned_package(None)
             if owned:
                 snapshot = None
                 if fid is not None:

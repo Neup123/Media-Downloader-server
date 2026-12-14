@@ -603,10 +603,13 @@ class JobWorker:
                     await self.services.acquire("pyload", job_id)
                     try:
                         key = self.services.pyload_candidate_authorization(job_id)
+                        async def bind_package(identity):
+                            await self.services.bind_pyload_package(job_id, identity)
                         files = await run_pyload_candidate(
                             url=url, api_url=self.settings.pyload_api_url, api_key=key,
                             shared_root=self.settings.pyload_shared_root, workdir=workdir,
                             on_progress=on_progress, on_log=on_log, is_cancelled=is_cancelled,
+                            on_owned_package=bind_package,
                         )
                     finally:
                         await self.services.release("pyload", job_id)

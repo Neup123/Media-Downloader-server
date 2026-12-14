@@ -509,3 +509,57 @@ def test_shutdown_revokes_inspection_and_reaps_child(client, settings, monkeypat
                 await asyncio.gather(task, return_exceptions=True)
             await manager.close()
     asyncio.run(run())
+
+def test_pyload_binding_uses_canonical_owner_and_live_lease(client, settings, monkeypatch):
+    from types import SimpleNamespace
+    from app.job_states import transition_job, JobStatus
+    monkeypatch.setattr("app.engine_gate.pyload_isolated_worker_allowed", lambda _: True)
+    async def run():
+        manager = BackgroundServices(client.app.state.session_factory, replace(settings, pyload_api_key="pl_fixture_only"))
+        with manager.sessions() as session:
+            session.add(EngineSetting(engine="pyload", settings={"mode": "always"}))
+            jobs = [Job(engine="pyload", url="https://example.org/same", status="starting", owner_id=owner)
+                    for owner in ("alice", "bob", None)]
+            session.add_all(jobs)
+            session.commit()
+            alice, bob, unowned = [job.id for job in jobs]
+        service = manager.services["pyload"]
+        service.transition(ServiceState.STARTING)
+        service.transition(ServiceState.RUNNING)
+        original = SimpleNamespace(returncode=None)
+        service.process = original
+        service.users.update((alice, bob, unowned))
+        first = (7, 9, "core-" + "a" * 32)
+        second = (8, 10, "core-" + "b" * 32)
+        await manager.bind_pyload_package(alice, first)
+        assert await manager.owned_pyload_package(alice, "alice") == first
+        assert await manager.owned_pyload_package(alice, "bob") is None
+        assert await manager.owned_pyload_package(bob, "bob") is None
+        with pytest.raises(RuntimeError, match="Duplicate"):
+            await manager.bind_pyload_package(bob, first)
+        await manager.bind_pyload_package(bob, second)
+        await manager.bind_pyload_package(unowned, (11, 12, "core-" + "c" * 32))
+        assert await manager.owned_pyload_package(unowned, None) is None
+        assert await manager.owned_pyload_package(unowned, "alice") is None
+        with manager.sessions() as session:
+            job = session.get(Job, alice)
+            job.cancel_requested = True
+            session.commit()
+        assert await manager.owned_pyload_package(alice, "alice") is None
+        await manager.bind_pyload_package(alice, None)
+        assert alice not in service.pyload_bindings
+        assert await manager.owned_pyload_package(bob, "bob") == second
+        service.process = SimpleNamespace(returncode=None)
+        assert await manager.owned_pyload_package(bob, "bob") is None
+        service.process = original
+        with manager.sessions() as session:
+            transition_job(session.get(Job, bob), JobStatus.CANCELLED)
+            session.commit()
+        assert await manager.owned_pyload_package(bob, "bob") is None
+        await manager.release("pyload", bob)
+        assert bob not in service.pyload_bindings
+        service.process = None
+        await manager._stop("pyload")
+        assert not service.pyload_bindings
+        await manager.close()
+    asyncio.run(run())
