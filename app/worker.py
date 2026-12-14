@@ -41,6 +41,12 @@ from app.security import preflight_source_dns
 LOGGER = logging.getLogger(__name__)
 
 
+def cobalt_original_settings(settings: dict, overrides: dict | None = None) -> bool:
+    """Shared preview/download contract: only unmodified, cookie-free defaults."""
+    defaults = ENGINE_DEFAULTS["yt-dlp"]
+    return {**defaults, **settings, **(overrides or {})} == defaults
+
+
 def delivery_completion_status(delivered: list[dict[str, Any]]) -> JobStatus:
     """One derived final outcome: an existing Files collision is not delivery."""
     return (JobStatus.SKIPPED if any(item.get("skipped") is True for item in delivered)
@@ -309,7 +315,7 @@ class JobWorker:
         """
         if (primary.kind not in {EngineFailureKind.UNSUPPORTED, EngineFailureKind.NO_OUTPUT}
                 or not eligible_single_post(url)
-                or {**global_settings, **overrides} != ENGINE_DEFAULTS["yt-dlp"]
+                or not cobalt_original_settings(global_settings, overrides)
                 or not self.services.cobalt_candidate_allowed()
                 or self.services.mode("cobalt") == "off"):
             raise primary
