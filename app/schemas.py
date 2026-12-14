@@ -20,6 +20,7 @@ class MediaPreviewIn(BaseModel):
     max_entries: int = Field(default=50, ge=1, le=100)
     offset: int = Field(default=0, ge=0, le=100_000)
     engine: Literal["yt-dlp", "gallery-dl"] = "yt-dlp"
+    allow_original_fallback: bool = Field(default=False, strict=True)
     owner_id: str | None = Field(default=None, min_length=1, max_length=255)
     cookies_file: str | None = Field(default=None, min_length=1, max_length=128)
 
@@ -116,7 +117,7 @@ class MediaPreviewOut(PreviewMetadataOut):
     title: str
     id: str
     extractor: str
-    kind: Literal["playlist", "video"]
+    kind: Literal["playlist", "video", "original"]
     entry_count: int | None = Field(ge=0)
     entries: list[PreviewEntryOut]
     formats: list[PreviewFormatOut]
@@ -128,6 +129,8 @@ class MediaPreviewOut(PreviewMetadataOut):
     next_offset: int | None = Field(ge=0)
     recording_engine: Literal["streamlink"] | None = None
     bbdown_engine: Literal["bbdown"] | None = None
+    # Only for a successfully resolved original-attachment fallback; not a playlist.
+    original_item_count: int | None = Field(default=None, ge=1, le=20)
     # Some extractors provide size estimates at the preview root, not per entry.
     size_bytes: int | None = Field(default=None, ge=0)
     size_estimate_bytes: int | None = Field(default=None, ge=0)
