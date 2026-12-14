@@ -563,3 +563,66 @@ def test_pyload_binding_uses_canonical_owner_and_live_lease(client, settings, mo
         assert not service.pyload_bindings
         await manager.close()
     asyncio.run(run())
+
+def test_pyload_manual_bridge_owner_replay_and_revocation(client, settings, monkeypatch):
+    from types import SimpleNamespace
+    monkeypatch.setattr("app.engine_gate.pyload_isolated_worker_allowed", lambda _: True)
+    calls = []
+    task = {"task_id": 41, "image_mime": "image/png", "image_base64": "fixture",
+            "seconds_remaining": 60}
+
+    async def read(**kwargs):
+        calls.append(("read", kwargs))
+        return dict(task)
+
+    async def answer(**kwargs):
+        calls.append(("answer", kwargs))
+        return True
+
+    monkeypatch.setattr("app.adapters.pyload_candidate.read_manual_image", read)
+    monkeypatch.setattr("app.adapters.pyload_candidate.submit_manual_answer", answer)
+
+    async def run():
+        manager = BackgroundServices(client.app.state.session_factory, replace(settings, pyload_api_key="pl_fixture_only"))
+        with manager.sessions() as session:
+            session.add(EngineSetting(engine="pyload", settings={"mode": "always"}))
+            jobs = [Job(engine="pyload", url="https://example.org/same", status="starting", owner_id=o)
+                    for o in ("alice", "bob")]
+            session.add_all(jobs)
+            session.commit()
+            alice, bob = [job.id for job in jobs]
+        service = manager.services["pyload"]
+        service.transition(ServiceState.STARTING)
+        service.transition(ServiceState.RUNNING)
+        service.process = SimpleNamespace(returncode=None)
+        service.users.update((alice, bob))
+        first = (7, 9, "core-" + "a" * 32)
+        await manager.bind_pyload_package(alice, first)
+        assert await manager.read_pyload_manual_task(alice, "bob") is None
+        assert await manager.read_pyload_manual_task(bob, "bob") is None
+        assert not calls
+        view = await manager.read_pyload_manual_task(alice, "alice")
+        assert set(view) == {"verification_id", "image_mime", "image_base64", "seconds_remaining"}
+        token = view["verification_id"]
+        assert (await manager.read_pyload_manual_task(alice, "alice"))["verification_id"] == token
+        assert not await manager.answer_pyload_manual_task(alice, "bob", token, "human")
+        assert not await manager.answer_pyload_manual_task(alice, "alice", token, "")
+        assert sorted(await asyncio.gather(*(manager.answer_pyload_manual_task(alice, "alice", token, "human")
+                                             for _ in range(2)))) == [False, True]
+        submits = [kw for name, kw in calls if name == "answer"]
+        assert len(submits) == 1 and submits[0]["task_id"] == 41 and submits[0]["identity"] == first
+        assert await manager.read_pyload_manual_task(alice, "alice") is None
+        task["task_id"] = 42
+        new = await manager.read_pyload_manual_task(alice, "alice")
+        assert new["verification_id"] != token
+        assert not await manager.answer_pyload_manual_task(alice, "alice", token, "human")
+        with manager.sessions() as session:
+            session.get(Job, alice).cancel_requested = True
+            session.commit()
+        assert not await manager.answer_pyload_manual_task(alice, "alice", new["verification_id"], "human")
+        await manager.bind_pyload_package(alice, None)
+        assert alice not in service.pyload_manual_tasks
+        service.process = None
+        await manager.close()
+
+    asyncio.run(run())

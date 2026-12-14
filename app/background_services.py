@@ -69,6 +69,15 @@ class PyloadPackageBinding:
 
 
 @dataclass
+class PyloadManualTask:
+    binding: PyloadPackageBinding = field(repr=False)
+    task_id: int = field(repr=False)
+    token: str = field(repr=False)
+    deadline: float
+    consumed: bool = False
+
+
+@dataclass
 class Service:
     lock: asyncio.Lock = field(default_factory=asyncio.Lock)
     process: object = None
@@ -85,6 +94,7 @@ class Service:
     cobalt_key: str | None = field(default=None, repr=False)
     cobalt_key_dir: tempfile.TemporaryDirectory | None = field(default=None, repr=False)
     pyload_bindings: dict[str, PyloadPackageBinding] = field(default_factory=dict, repr=False)
+    pyload_manual_tasks: dict[str, PyloadManualTask] = field(default_factory=dict, repr=False)
 
     @property
     def has_leases(self) -> bool:
@@ -248,6 +258,7 @@ class BackgroundServices:
         async with service.lock:
             if identity is None:
                 service.pyload_bindings.pop(job_id, None)
+                service.pyload_manual_tasks.pop(job_id, None)
                 return
             self.pyload_candidate_authorization(job_id)
             package_id, file_id, label = identity
@@ -269,30 +280,86 @@ class BackgroundServices:
                 service.pyload_bindings[job_id] = PyloadPackageBinding(
                     service.process, job.owner_id, package_id, file_id, label)
 
-    async def owned_pyload_package(self, job_id, owner_id):
-        """Internal identity lookup only; no public task API or secrets.
-
-        A caller must first authenticate the owner. None deliberately denies
-        ownerless fixtures, other owners, cancelled jobs and stale processes.
-        """
+    def _owned_pyload_binding_locked(self, service, job_id, owner_id):
         if not isinstance(owner_id, str) or not owner_id:
             return None
+        binding = service.pyload_bindings.get(job_id)
+        if (binding is None or binding.owner_id != owner_id
+                or binding.process is not service.process):
+            return None
+        try:
+            self.pyload_candidate_authorization(job_id)
+        except RuntimeError:
+            return None
+        with self.sessions() as session:
+            job = session.get(Job, job_id)
+            if (job is None or job.owner_id != owner_id or job.engine != "pyload"
+                    or job.status not in ENGINE_PROGRESS_STATUSES or job.cancel_requested):
+                return None
+        return binding
+
+    async def owned_pyload_package(self, job_id, owner_id):
+        """Internal identity lookup; caller must authenticate the owner."""
         service = self.services["pyload"]
         async with service.lock:
-            binding = service.pyload_bindings.get(job_id)
-            if (binding is None or binding.owner_id != owner_id
-                    or binding.process is not service.process):
+            binding = self._owned_pyload_binding_locked(service, job_id, owner_id)
+            return (binding.package_id, binding.file_id, binding.label) if binding else None
+
+    async def read_pyload_manual_task(self, job_id, owner_id):
+        """Internal candidate bridge; no public endpoint or native task identifiers."""
+        from app.adapters.pyload_candidate import read_manual_image
+        service = self.services["pyload"]
+        async with service.lock:
+            binding = self._owned_pyload_binding_locked(service, job_id, owner_id)
+            if binding is None:
                 return None
-            try:
-                self.pyload_candidate_authorization(job_id)
-            except RuntimeError:
+            task = await read_manual_image(api_url=self.settings.pyload_api_url,
+                api_key=self.settings.pyload_api_key,
+                identity=(binding.package_id, binding.file_id, binding.label))
+            if self._owned_pyload_binding_locked(service, job_id, owner_id) is not binding or task is None:
                 return None
-            with self.sessions() as session:
-                job = session.get(Job, job_id)
-                if (job is None or job.owner_id != owner_id or job.engine != "pyload"
-                        or job.status not in ENGINE_PROGRESS_STATUSES or job.cancel_requested):
+            previous = service.pyload_manual_tasks.get(job_id)
+            now = time.monotonic()
+            deadline = now + task["seconds_remaining"]
+            if previous is not None and previous.binding is binding:
+                # A daemon generation assigns increasing native task IDs.
+                # Never resurrect a previously presented or consumed task.
+                if task["task_id"] < previous.task_id:
                     return None
-            return binding.package_id, binding.file_id, binding.label
+                if task["task_id"] == previous.task_id:
+                    previous.deadline = min(previous.deadline, deadline)
+                    if previous.consumed or previous.deadline <= now:
+                        return None
+                else:
+                    previous = None
+            else:
+                previous = None
+            if previous is None:
+                previous = PyloadManualTask(binding, task["task_id"], uuid4().hex, deadline)
+                service.pyload_manual_tasks[job_id] = previous
+            return {"verification_id": previous.token, "image_mime": task["image_mime"],
+                    "image_base64": task["image_base64"],
+                    "seconds_remaining": max(0, int(previous.deadline - now))}
+
+    async def answer_pyload_manual_task(self, job_id, owner_id, verification_id, answer):
+        """One opaque human-response token, valid only for the current owned lease."""
+        from app.adapters.pyload_candidate import submit_manual_answer, valid_manual_answer
+        if not isinstance(verification_id, str) or not valid_manual_answer(answer):
+            return False
+        service = self.services["pyload"]
+        async with service.lock:
+            binding = self._owned_pyload_binding_locked(service, job_id, owner_id)
+            task = service.pyload_manual_tasks.get(job_id)
+            if (binding is None or task is None or task.binding is not binding
+                    or task.token != verification_id or task.consumed or task.deadline <= time.monotonic()):
+                return False
+            # A failed or ambiguous acknowledgement is never retried blindly.
+            task.consumed = True
+            accepted = await submit_manual_answer(api_url=self.settings.pyload_api_url,
+                api_key=self.settings.pyload_api_key,
+                identity=(binding.package_id, binding.file_id, binding.label),
+                task_id=task.task_id, answer=answer)
+            return accepted and self._owned_pyload_binding_locked(service, job_id, owner_id) is binding
 
     async def ready(self, name):
         base, _, _ = self.endpoint(name)
@@ -361,6 +428,7 @@ class BackgroundServices:
                 raise RuntimeError(f"The {'pyLoad' if name == 'pyload' else name} service did not start: previous process could not be stopped; see service_error")
         if name == "pyload":
             service.pyload_bindings.clear()
+            service.pyload_manual_tasks.clear()
         service.transition(ServiceState.STARTING)
         service.error = None
         try:
@@ -431,6 +499,7 @@ class BackgroundServices:
         service = self.services[name]
         if name == "pyload":
             service.pyload_bindings.clear()
+            service.pyload_manual_tasks.clear()
         process = service.process
         if not process:
             if name == "cobalt":
@@ -506,6 +575,7 @@ class BackgroundServices:
             service.users.discard(job_id)
             if name == "pyload":
                 service.pyload_bindings.pop(job_id, None)
+                service.pyload_manual_tasks.pop(job_id, None)
             service.logs.discard(job_id)
             self.phase(job_id, name, None)
             self._schedule_idle_stop_locked(name, job_id)
