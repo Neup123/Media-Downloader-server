@@ -7,7 +7,7 @@ import shutil
 import pytest
 from gallery_dl.extractor.message import Message
 from app.discovery import PreviewError
-from app.gallery_preview import inspect_gallery_dl, summarize_chapter_directory
+from app.gallery_preview import inspect_gallery_dl, summarize_chapter_directory, _chapter_timestamp
 from app.schemas import MediaPreviewOut
 
 MANGA = "01234567-89ab-cdef-0123-456789abcdef"
@@ -21,6 +21,16 @@ def record(index, count=3):
             {"chapter_id": identity, "manga_id": MANGA, "manga": "Synthetic series",
              "chapter": index, "chapter_minor": "", "count": count, "lang": "en",
              "title": "Synthetic", "_external_url": "https://example.test/secret?token=hidden"}]
+
+
+def test_publish_date_metadata_is_utc_and_never_invented():
+    row = record(1)
+    row[2]["date"] = "2026-12-14 06:00:00"
+    result = summarize_chapter_directory([row], 2, 0, MANGA)
+    assert result["entries"][0]["timestamp"] == 1797228000
+    assert _chapter_timestamp("2026-12-14T08:00:00+02:00") == result["entries"][0]["timestamp"]
+    for invalid in (None, "", "not a date", 3, True, "1900-01-01 00:00:00"):
+        assert _chapter_timestamp(invalid) is None
 
 
 def test_directory_skips_unavailable_without_changing_source_offsets():
@@ -108,6 +118,9 @@ def test_actual_pinned_unresolved_directory_range_never_follows_children(tmp_pat
     (hooks / "sitecustomize.py").write_text(
         "from gallery_dl.extractor.mangadex import MangadexMangaExtractor, MangadexChapterExtractor, Message\n"
         "def items(self):\n"
+        "    expected = {'order[volume]': None, 'order[chapter]': None, 'order[publishAt]': 'desc'}\n"
+        "    if self.config('api-parameters') != expected:\n"
+        "        raise AssertionError('Missing provider-side newest-first ordering')\n"
         "    for i in range(1, 5):\n"
         "        child = f'00000000-0000-4000-8000-{i:012d}'\n"
         "        yield Message.Queue, f'https://mangadex.org/chapter/{child}', "

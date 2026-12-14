@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import asyncio
 import json
+from datetime import datetime, timezone
 from urllib.parse import urlsplit
 
 from gallery_dl.extractor.message import Message
@@ -111,6 +112,20 @@ def summarize_gallery_messages(messages: object, max_entries: int, offset: int =
     return result
 
 
+def _chapter_timestamp(value: object) -> int | None:
+    # The pinned extractor serializes publishAt as a naive UTC datetime.
+    if not isinstance(value, str) or not 10 < len(value) <= 40:
+        return None
+    try:
+        date = datetime.fromisoformat(value)
+        if date.tzinfo is None:
+            date = date.replace(tzinfo=timezone.utc)
+        timestamp = int(date.timestamp())
+        return timestamp if 0 <= timestamp <= 253402300799 else None
+    except (ValueError, OverflowError, OSError):
+        return None
+
+
 def summarize_chapter_directory(messages: object, max_entries: int, offset: int, manga_id: str) -> dict:
     """Bounded, unresolved child records; never follow a child or reveal media URLs."""
     _validate_window(max_entries, offset)
@@ -151,7 +166,8 @@ def summarize_chapter_directory(messages: object, max_entries: int, offset: int,
             label += f" · {name}"
         if language:
             label += f" ({language})"
-        raw.append({"id": str(offset + len(raw) + 1), "title": label})
+        raw.append({"id": str(offset + len(raw) + 1), "title": label,
+                    "timestamp": _chapter_timestamp(data.get("date"))})
         sources.append((f"https://mangadex.org/chapter/{child_id}", count))
     if not raw and offset == 0:
         raise PreviewError("No chapter records were reported")
@@ -178,10 +194,13 @@ async def inspect_gallery_dl(
     if allow_chapter_listing and manga_id is None:
         raise ValueError("Chapter directory requires a supported public manga title")
     # Caller must apply existing public DNS/egress enforcement before exposure.
+    # Sort at the provider, before --child-range. Sorting each window
+    # locally would misorder later pages. Requests omits None-valued keys.
+    chapter_options = ["-o", 'extractor.mangadex.api-parameters={"order[volume]":null,"order[chapter]":null,"order[publishAt]":"desc"}'] if manga_id else []
     argv = [
         executable, "--config-ignore", "--no-input", "--no-colors",
         "--dump-json", "--child-range" if manga_id else "--range", f"{offset + 1}-{offset + max_entries + 1}",
-        "-o", "extractor.retries=0", *commons_cli_options(url, flat=True), "--", url,
+        "-o", "extractor.retries=0", *commons_cli_options(url, flat=True), *chapter_options, "--", url,
     ]
     try:
         process = await asyncio.create_subprocess_exec(
