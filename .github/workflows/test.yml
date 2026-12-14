@@ -45,6 +45,22 @@ jobs:
           push: false
           load: true
           tags: downloader-server:test
+      - name: Prove metadata-only release image from the accepted local runtime
+        shell: bash
+        run: |
+          set -euo pipefail
+          accepted=$(docker image inspect --format '{{.Id}}' downloader-server:test)
+          bogus="sha256:$(printf '0%.0s' {1..64})"
+          if bash scripts/label_accepted_engine_image.sh downloader-server:test "$bogus" downloader-server:release-test 0000000000000000000000000000000000000000 0.0.0; then
+            echo "Wrong image identity was accepted" >&2
+            exit 1
+          fi
+          bash scripts/label_accepted_engine_image.sh downloader-server:test "$accepted" downloader-server:release-test 0000000000000000000000000000000000000000 0.0.0
+          test "$(docker image inspect --format '{{index .Config.Labels "org.opencontainers.image.revision"}}' downloader-server:release-test)" = 0000000000000000000000000000000000000000
+          test "$(docker image inspect --format '{{.Config.User}}' downloader-server:release-test)" = "$(docker image inspect --format '{{.Config.User}}' "$accepted")"
+          docker run --rm --network none --entrypoint python downloader-server:release-test -c 'import app.main'
+          docker image rm downloader-server:release-test
+          echo METADATA_ONLY_ENGINE_RELEASE_IMAGE=PASS
       - name: Smoke-test the actual disposable container and API boundary
         run: |
           python - <<'PY'
