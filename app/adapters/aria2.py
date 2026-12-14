@@ -288,7 +288,8 @@ class Aria2Rpc:
         active = gid
         followon_deadline: float | None = None
         succeeded = False
-        self._job_gids[job_id] = gid
+        if not direct_metadata:
+            self._job_gids[job_id] = gid
         status_keys = [
             "status", "totalLength", "completedLength", "downloadSpeed",
             "errorCode", "errorMessage", "files", "followedBy", "bittorrent",
@@ -316,6 +317,7 @@ class Aria2Rpc:
                                 if last - first + 1 > len(indices) or any(i not in indices for i in range(first, last + 1)):
                                     raise ValueError("Selected torrent file no longer exists")
                         await self.call("aria2.unpause", [gid])
+                        self._job_gids[job_id] = gid
                         break
                     if asyncio.get_running_loop().time() >= deadline:
                         raise ValueError("Could not validate paused torrent metadata")
