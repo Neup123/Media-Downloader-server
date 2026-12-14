@@ -8,6 +8,9 @@ DownloadStatus values from pyload/core/datatypes/enums.py.
 from __future__ import annotations
 
 import asyncio
+import base64
+import binascii
+import re
 import json
 import os
 import stat
@@ -41,12 +44,12 @@ def _endpoint(value):
 
 
 class _Api:
-    def __init__(self, client, base):
-        self.client, self.base = client, base
+    def __init__(self, client, base, prefix="/api/"):
+        self.client, self.base, self.prefix = client, base, prefix
 
     async def call(self, method, route, **kwargs):
         try:
-            async with self.client.stream(method, self.base + "/api/" + route, **kwargs) as response:
+            async with self.client.stream(method, self.base + self.prefix + route, **kwargs) as response:
                 if response.status_code != 200:
                     kinds = {401: EngineFailureKind.AUTH_REQUIRED, 403: EngineFailureKind.ACCESS_DENIED,
                              429: EngineFailureKind.RATE_LIMITED}
@@ -84,6 +87,64 @@ class _Api:
                 raise _fail("Invalid pyLoad cleanup readback")
             if any(row.get("pid") == identifier for row in rows):
                 raise _fail("pyLoad package was not removed")
+
+
+def valid_manual_answer(answer):
+    return (isinstance(answer, str) and 1 <= len(answer) <= 128
+            and bool(answer.strip()) and answer.isprintable())
+
+
+async def _manual_call(api_url, api_key, identity, route, extra, transport):
+    base = _endpoint(api_url)
+    package_id, file_id, label = identity
+    if (any(type(v) is not int or v <= 0 for v in (package_id, file_id))
+            or not isinstance(label, str) or not re.fullmatch(r"core-[0-9a-f]{32}", label)
+            or not isinstance(api_key, str) or not api_key.startswith("pl_") or len(api_key) < 8):
+        raise ValueError("Invalid private pyLoad manual request")
+    try:
+        async with asyncio.timeout(5):
+            async with httpx.AsyncClient(headers={"X-API-Key": api_key}, trust_env=False,
+                                         follow_redirects=False, timeout=5, transport=transport) as client:
+                return await _Api(client, base, "/core-candidate/manual/").call(
+                    "POST", route, json={"package_id": package_id, "file_id": file_id, "label": label, **extra})
+    except TimeoutError:
+        raise _fail("pyLoad manual request timed out", EngineFailureKind.TIMEOUT) from None
+
+
+async def read_manual_image(*, api_url, api_key, identity, transport=None):
+    """Private candidate transport: never return arbitrary upstream fields."""
+    result = await _manual_call(api_url, api_key, identity, "image", {}, transport)
+    if not isinstance(result, dict) or set(result) != {"task"}:
+        raise _fail("Invalid pyLoad manual response")
+    task = result["task"]
+    if task is None:
+        return None
+    if (not isinstance(task, dict)
+            or set(task) != {"task_id", "image_mime", "image_base64", "seconds_remaining"}
+            or type(task["task_id"]) is not int or task["task_id"] < 0
+            or type(task["seconds_remaining"]) is not int or not 1 <= task["seconds_remaining"] <= 3600
+            or task["image_mime"] not in ("image/png", "image/jpeg")
+            or not isinstance(task["image_base64"], str) or len(task["image_base64"]) > 131072):
+        raise _fail("Invalid pyLoad manual task")
+    try:
+        image = base64.b64decode(task["image_base64"], validate=True)
+    except (ValueError, binascii.Error):
+        raise _fail("Invalid pyLoad manual image") from None
+    magic = b"\x89PNG\r\n\x1a\n" if task["image_mime"] == "image/png" else b"\xff\xd8\xff"
+    if not image.startswith(magic) or len(image) > 96 * 1024:
+        raise _fail("Invalid pyLoad manual image")
+    return task
+
+
+async def submit_manual_answer(*, api_url, api_key, identity, task_id, answer, transport=None):
+    """Send only a human-entered response, once; no provider-success claim."""
+    if type(task_id) is not int or task_id < 0 or not valid_manual_answer(answer):
+        raise ValueError("Invalid manual answer")
+    result = await _manual_call(api_url, api_key, identity, "answer",
+                                {"task_id": task_id, "answer": answer}, transport)
+    if not isinstance(result, dict) or set(result) != {"accepted"} or type(result["accepted"]) is not bool:
+        raise _fail("Invalid pyLoad manual acknowledgement")
+    return result["accepted"]
 
 
 def _link(package, identifier, fid=None):
