@@ -262,3 +262,22 @@ def test_verified_identity_bound_before_queue_and_revoked_before_cleanup(tmp_pat
     else:
         asyncio.run(run())
     assert events == ([] if fault == "multiple" else [(7, 9, fixture.label), None])
+
+
+@pytest.mark.parametrize("fail_at", ["register", "revoke"])
+def test_binding_failure_does_not_skip_owned_cleanup(tmp_path, fail_at):
+    events = []
+    async def binding(identity):
+        events.append(identity)
+        if (identity is None) == (fail_at == "revoke"):
+            raise RuntimeError("fixture binding failure")
+    fixture, work, _, run = exercise(tmp_path, on_owned_package=binding)
+    with pytest.raises(RuntimeError, match="fixture binding failure"):
+        asyncio.run(run())
+    assert events[0] == (7, 9, fixture.label)
+    assert events[-1] is None
+    assert fixture.deleted
+    assert not list(work.iterdir())
+    assert not (fixture.root / fixture.label).exists()
+    if fail_at == "register":
+        assert "push_to_queue" not in fixture.calls

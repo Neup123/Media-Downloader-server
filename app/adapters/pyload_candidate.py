@@ -290,8 +290,8 @@ async def run_pyload_candidate(*, url: str, api_url: str, api_key: str, shared_r
                 raise _fail("pyLoad collector did not preserve the requested input")
             fid = row["fid"]
             if on_owned_package is not None:
-                await on_owned_package((identifier, fid, label))
                 bound = True
+                await on_owned_package((identifier, fid, label))
             if await is_cancelled():
                 raise asyncio.CancelledError
             await api.call("POST", "push_to_queue", json={"package_id": identifier})
@@ -326,26 +326,28 @@ async def run_pyload_candidate(*, url: str, api_url: str, api_key: str, shared_r
             complete = True
             return [output]
         finally:
-            if bound:
-                # Revoke the task identity before touching the upstream package.
-                await on_owned_package(None)
-            if owned:
-                snapshot = None
-                if fid is not None:
+            try:
+                if bound:
+                    # Even a failed registration may have acquired a binding.
+                    await on_owned_package(None)
+            finally:
+                if owned:
+                    snapshot = None
+                    if fid is not None:
+                        try:
+                            package = await asyncio.wait_for(api.package(identifier, label), timeout=10)
+                            snapshot = _snapshot_failed_source(shared_root, label, _link(package, identifier, fid))
+                        except (Exception, asyncio.CancelledError):
+                            await on_log("pyLoad failed-source identity could not be verified; retained residual files")
                     try:
-                        package = await asyncio.wait_for(api.package(identifier, label), timeout=10)
-                        snapshot = _snapshot_failed_source(shared_root, label, _link(package, identifier, fid))
+                        # No unbounded shield or persistent orphaned task.
+                        await asyncio.wait_for(api.delete_owned(identifier, label), timeout=20)
+                        if snapshot is not None:
+                            name, identity = snapshot
+                            _remove_completed_source(shared_root, label, name, identity)
                     except (Exception, asyncio.CancelledError):
-                        await on_log("pyLoad failed-source identity could not be verified; retained residual files")
-                try:
-                    # No unbounded shield or persistent orphaned task.
-                    await asyncio.wait_for(api.delete_owned(identifier, label), timeout=20)
-                    if snapshot is not None:
-                        name, identity = snapshot
-                        _remove_completed_source(shared_root, label, name, identity)
-                except (Exception, asyncio.CancelledError):
-                    await on_log("pyLoad owned-package cleanup could not be verified")
-            elif identifier is not None and not complete and output is None:
-                await on_log("pyLoad package ownership or cleanup was not confirmed")
-            if output is not None and not complete:
-                output.unlink(missing_ok=True)
+                        await on_log("pyLoad owned-package cleanup could not be verified")
+                elif identifier is not None and not complete and output is None:
+                    await on_log("pyLoad package ownership or cleanup was not confirmed")
+                if output is not None and not complete:
+                    output.unlink(missing_ok=True)
