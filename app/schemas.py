@@ -135,6 +135,7 @@ class MediaPreviewOut(PreviewMetadataOut):
     next_offset: int | None = Field(ge=0)
     recording_engine: Literal["streamlink"] | None = None
     bbdown_engine: Literal["bbdown"] | None = None
+    playlist_media_kind: Literal["audio"] | None = None
     # Only for a successfully resolved original-attachment fallback; not a playlist.
     original_item_count: int | None = Field(default=None, ge=1, le=20)
     # Some extractors provide size estimates at the preview root, not per entry.

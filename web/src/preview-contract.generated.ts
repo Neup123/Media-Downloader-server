@@ -61,6 +61,7 @@ export interface MediaPreviewOut {
   next_offset: number | null;
   recording_engine?: 'streamlink' | null;
   bbdown_engine?: 'bbdown' | null;
+  playlist_media_kind?: 'audio' | null;
   original_item_count?: number | null;
   size_bytes?: number | null;
   size_estimate_bytes?: number | null;

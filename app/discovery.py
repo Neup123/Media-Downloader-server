@@ -92,6 +92,23 @@ def _bilibili_part_number(source_url: str | None, entry: dict, index: int) -> bo
         return False
 
 
+def _explicit_audio_entry(entry: object) -> bool:
+    """A missing video codec is unknown, not proof of an audio-only item."""
+    if not isinstance(entry, dict):
+        return False
+    def real_codec(value: object) -> bool:
+        return isinstance(value, str) and bool(value.strip()) and value.lower() != "none"
+    if entry.get("vcodec") == "none" and real_codec(entry.get("acodec")):
+        formats = entry.get("formats")
+        return not isinstance(formats, list) or not any(
+            isinstance(f, dict) and real_codec(f.get("vcodec")) for f in formats
+        )
+    formats = entry.get("formats")
+    return (isinstance(formats, list) and bool(formats)
+            and all(isinstance(f, dict) and f.get("vcodec") == "none" for f in formats)
+            and any(real_codec(f.get("acodec")) for f in formats))
+
+
 def summarize_metadata(data: dict[str, Any], max_entries: int, offset: int = 0,
                        source_url: str | None = None) -> dict[str, Any]:
     if not isinstance(data, dict):
@@ -148,6 +165,13 @@ def summarize_metadata(data: dict[str, Any], max_entries: int, offset: int = 0,
         "has_more": bool(has_more),
         "next_offset": offset + len(raw_entries[:max_entries]) if has_more else None,
     }
+    # A complete, fully evidenced audio list may use audio-only controls.
+    # Do not generalize a flat or incomplete window to a whole playlist.
+    if (is_playlist and offset == 0 and not has_more and raw_entries
+            and len(raw_entries) == len(entries)
+            and (count is None or count == len(entries))
+            and all(_explicit_audio_entry(item) for item in raw_entries)):
+        result["playlist_media_kind"] = "audio"
     if (source_url and data.get("extractor_key") == "BiliBili" and is_playlist
             and raw_entries and all(isinstance(item, dict) and _bilibili_part_number(source_url, item, index)
                                     for index, item in enumerate(raw_entries, start=offset + 1))):

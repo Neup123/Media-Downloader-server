@@ -1347,6 +1347,7 @@ components:
         extractor: { type: string }
         recording_engine: { type: [string, 'null'], enum: [streamlink, null], description: Present only for an enabled recording engine and a positively identified live provider page. }
         bbdown_engine: { type: [string, 'null'], enum: [bbdown, null], description: Present only for an enabled BBDown engine and a playlist whose same-video page indices were verified. }
+        playlist_media_kind: { type: [string, 'null'], enum: [audio, null], description: Audio only when every entry in the complete playlist has affirmative audio-only codec evidence. }
         kind: { type: string, enum: [playlist, video, original, chapters] }
         original_item_count: { type: [integer, 'null'], minimum: 1, maximum: 20, description: Present only for an original-attachment fallback; not a playlist selection. }
         entry_count: { type: [integer, 'null'], minimum: 0 }
