@@ -234,3 +234,56 @@ def test_changed_remote_metadata_never_queues_payload(tmp_path, monkeypatch):
             await rpc.client.aclose()
     with pytest.raises(ValueError, match="metadata changed"):
         asyncio.run(run())
+
+
+@pytest.mark.parametrize("valid", [True, False])
+def test_remote_torrent_validates_paused_files_before_unpause(tmp_path, monkeypatch, valid):
+    from app.remote_torrent import metadata_digest
+    raw = b"d4:infod4:name4:test6:lengthi1eee"
+    async def fetch(url):
+        return raw
+    monkeypatch.setattr("app.remote_torrent.fetch_remote_torrent", fetch)
+    calls = []
+    async def run():
+        rpc = Aria2Rpc(tmp_path, 16899)
+        root = tmp_path / "job"
+        output = root / "test"
+        async def start():
+            pass
+        async def call(method, params):
+            calls.append(method)
+            if method == "aria2.addTorrent":
+                assert base64.b64decode(params[0]) == raw
+                assert params[-1]["pause"] == "true"
+                assert params[-1]["select-file"] == "1"
+                assert params[-1]["seed-time"] == "0"
+                return "fixture"
+            if method == "aria2.tellStatus":
+                if "aria2.unpause" not in calls:
+                    assert "job" not in rpc._job_gids
+                    path = output if valid else tmp_path / "outside"
+                    return {"status": "paused", "bittorrent": {"info": {}},
+                            "files": [{"index": "1", "length": "1", "path": str(path)}]}
+                return {"status": "complete", "files": [{"index": "1", "path": str(output), "selected": "true"}]}
+            if method == "aria2.unpause":
+                output.write_bytes(b"x")
+            return "OK"
+        async def log(*args):
+            pass
+        async def cancelled():
+            return False
+        rpc.start, rpc.call = start, call
+        try:
+            return await rpc.download(url="https://example.com/test.torrent", job_id="job", workdir=root,
+                global_settings={}, overrides={"torrent_metadata_sha256": metadata_digest(raw), "options": {"select-file": "1"}},
+                on_progress=log, on_log=log, is_cancelled=cancelled)
+        finally:
+            await rpc.client.aclose()
+    if valid:
+        assert asyncio.run(run()) == [tmp_path / "job" / "test"]
+        assert calls.index("aria2.tellStatus") < calls.index("aria2.unpause")
+    else:
+        with pytest.raises(ValueError, match="outside"):
+            asyncio.run(run())
+        assert "aria2.unpause" not in calls
+        assert "aria2.forceRemove" in calls
