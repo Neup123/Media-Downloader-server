@@ -47,7 +47,7 @@ export interface MediaPreviewOut {
   title: string;
   id: string;
   extractor: string;
-  kind: 'playlist' | 'video';
+  kind: 'playlist' | 'video' | 'original';
   entry_count: number | null;
   entries: PreviewEntryOut[];
   formats: PreviewFormatOut[];
@@ -59,6 +59,7 @@ export interface MediaPreviewOut {
   next_offset: number | null;
   recording_engine?: 'streamlink' | null;
   bbdown_engine?: 'bbdown' | null;
+  original_item_count?: number | null;
   size_bytes?: number | null;
   size_estimate_bytes?: number | null;
 }
