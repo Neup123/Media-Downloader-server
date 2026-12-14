@@ -485,6 +485,8 @@ class BackgroundServices:
             await self._stop(name)
             if service.process is not None:
                 raise RuntimeError(f"{name} service did not start: interrupted stop could not be completed")
+            if cobalt_private is not None:
+                raise RuntimeError("Exclusive cobalt lease cannot be restarted or shared")
         if service.process and service.process.returncode is None:
             if service.state == "running" and service.error is None:
                 return
