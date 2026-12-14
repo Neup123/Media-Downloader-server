@@ -92,16 +92,30 @@ def validate_gallery_identity_settings(settings: dict) -> list[str] | None:
     return gallery_identities(settings["gallery_item_ids"])
 
 
-def is_mangadex_chapter(url: str) -> bool:
-    """Only the pinned extractor's single public chapter route, never a series."""
+_MANGADEX_UUID = r"[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}"
+
+
+def mangadex_source_id(url: str, *, chapter: bool) -> str | None:
+    """Recognize only the pinned extractor's public chapter/title routes."""
+    if not isinstance(url, str):
+        return None
     try:
         source = urlsplit(url)
-        return (source.scheme == "https"
-                and source.netloc in {"mangadex.org", "www.mangadex.org"}
-                and not source.query and not source.fragment
-                and re.fullmatch(r"/chapter/[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}/?", source.path) is not None)
+        if (source.scheme != "https"
+                or source.netloc not in {"mangadex.org", "www.mangadex.org"}
+                or source.query or source.fragment):
+            return None
+        pattern = (rf"/chapter/({_MANGADEX_UUID})/?" if chapter
+                   else rf"/(?:title|manga)/({_MANGADEX_UUID})(?:/[^/?#]+)?/?")
+        match = re.fullmatch(pattern, source.path)
+        return match.group(1) if match else None
     except (ValueError, TypeError):
-        return False
+        return None
+
+
+def is_mangadex_chapter(url: str) -> bool:
+    """Only the pinned extractor's single public chapter route, never a series."""
+    return mangadex_source_id(url, chapter=True) is not None
 
 
 def validate_gallery_cbz_settings(url: str, settings: dict) -> bool:

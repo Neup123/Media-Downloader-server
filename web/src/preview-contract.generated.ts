@@ -23,6 +23,8 @@ export interface PreviewEntryOut {
   id: string;
   title: string;
   selection_id?: string | null;
+  chapter_source?: string | null;
+  chapter_page_count?: number | null;
   size_bytes?: number | null;
   size_estimate_bytes?: number | null;
 }
@@ -47,7 +49,7 @@ export interface MediaPreviewOut {
   title: string;
   id: string;
   extractor: string;
-  kind: 'playlist' | 'video' | 'original';
+  kind: 'playlist' | 'video' | 'original' | 'chapters';
   entry_count: number | null;
   entries: PreviewEntryOut[];
   formats: PreviewFormatOut[];

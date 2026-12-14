@@ -20,7 +20,7 @@ from app.discovery import (
 )
 
 from app.gallery_transport import commons_cli_options
-from app.gallery_selection import MAX_GALLERY_OFFSET, MAX_GALLERY_PAGE, gallery_url_identity, is_mangadex_chapter
+from app.gallery_selection import MAX_GALLERY_OFFSET, MAX_GALLERY_PAGE, gallery_url_identity, mangadex_source_id
 
 
 def _validate_window(max_entries: int, offset: int) -> None:
@@ -111,18 +111,76 @@ def summarize_gallery_messages(messages: object, max_entries: int, offset: int =
     return result
 
 
+def summarize_chapter_directory(messages: object, max_entries: int, offset: int, manga_id: str) -> dict:
+    """Bounded, unresolved child records; never follow a child or reveal media URLs."""
+    _validate_window(max_entries, offset)
+    if not isinstance(messages, list):
+        raise PreviewError("Invalid chapter directory metadata")
+    raw = []
+    sources = []
+    title = None
+    seen = set()
+    for message in messages:
+        if (not isinstance(message, list) or len(message) != 3
+                or type(message[0]) is not int or message[0] != Message.Queue or not isinstance(message[2], dict)):
+            raise PreviewError("Chapter directory extraction did not complete")
+        data = message[2]
+        child_id = mangadex_source_id(message[1], chapter=True)
+        if (not child_id or data.get("chapter_id") != child_id or data.get("manga_id") != manga_id
+                or child_id in seen or len(raw) >= max_entries + 1):
+            raise PreviewError("Chapter directory did not match the requested source or window")
+        seen.add(child_id)
+        title = title or _safe_title(data.get("manga"))
+        count = data.get("count")
+        if type(count) is not int or count < 0:
+            raise PreviewError("Invalid chapter page count")
+        # Zero-page records may link to an external publisher. Do not follow
+        # them or offer them as downloadable chapters. Consume their offset.
+        if count == 0:
+            raw.append(None)
+            sources.append(None)
+            continue
+        label = f"Chapter {offset + len(raw) + 1}"
+        number = data.get("chapter")
+        minor = _safe_title(data.get("chapter_minor"), 24) or ""
+        if type(number) is int and number >= 0:
+            label = f"Chapter {number}{minor}"
+        language = _safe_title(data.get("lang"), 16)
+        name = _safe_title(data.get("title"), 350)
+        if name:
+            label += f" · {name}"
+        if language:
+            label += f" ({language})"
+        raw.append({"id": str(offset + len(raw) + 1), "title": label})
+        sources.append((f"https://mangadex.org/chapter/{child_id}", count))
+    if not raw and offset == 0:
+        raise PreviewError("No chapter records were reported")
+    result = summarize_metadata({"title": title or "Manga chapters", "extractor_key": "gallery-dl",
+                                 "entries": raw}, max_entries, offset)
+    result["kind"] = "chapters"
+    for entry in result["entries"]:
+        source, count = sources[entry["index"] - offset - 1]
+        entry["chapter_source"] = source
+        entry["chapter_page_count"] = count
+    return result
+
+
 async def inspect_gallery_dl(
     url: str, *, max_entries: int = 50, offset: int = 0,
     executable: str = "gallery-dl", timeout_seconds: float = PREVIEW_TIMEOUT_SECONDS,
+    allow_chapter_listing: bool = False,
 ) -> dict:
     """Only metadata; no config, authentication, external child resolution or files."""
     _validate_window(max_entries, offset)
     from app.security import validate_target_url
     url = validate_target_url(url, "gallery-dl", allow_private=False)
+    manga_id = mangadex_source_id(url, chapter=False) if allow_chapter_listing else None
+    if allow_chapter_listing and manga_id is None:
+        raise ValueError("Chapter directory requires a supported public manga title")
     # Caller must apply existing public DNS/egress enforcement before exposure.
     argv = [
         executable, "--config-ignore", "--no-input", "--no-colors",
-        "--dump-json", "--range", f"{offset + 1}-{offset + max_entries + 1}",
+        "--dump-json", "--child-range" if manga_id else "--range", f"{offset + 1}-{offset + max_entries + 1}",
         "-o", "extractor.retries=0", *commons_cli_options(url, flat=True), "--", url,
     ]
     try:
@@ -144,7 +202,9 @@ async def inspect_gallery_dl(
             messages = json.loads(raw)
         except (ValueError, UnicodeDecodeError) as exc:
             raise PreviewError("Gallery engine returned invalid metadata") from exc
-        chapter_id = urlsplit(url).path.strip("/").split("/")[-1] if is_mangadex_chapter(url) else None
+        if manga_id is not None:
+            return summarize_chapter_directory(messages, max_entries, offset, manga_id)
+        chapter_id = mangadex_source_id(url, chapter=True)
         return summarize_gallery_messages(messages, max_entries, offset, chapter_id=chapter_id)
     finally:
         await terminate_preview_process(process)

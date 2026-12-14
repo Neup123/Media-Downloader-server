@@ -207,8 +207,9 @@ paths:
                 url: { type: string, minLength: 8, maxLength: 4096 }
                 max_entries: { type: integer, minimum: 1, maximum: 100, default: 50 }
                 offset: { type: integer, minimum: 0, maximum: 100000, default: 0, description: Zero-based source offset. Explicit gallery-dl requests are limited to offset 1000. }
-                engine: { type: string, enum: [yt-dlp, gallery-dl], default: yt-dlp, description: Explicit extractor; gallery-dl accepts public unauthenticated flat galleries only. }
+                engine: { type: string, enum: [yt-dlp, gallery-dl], default: yt-dlp, description: Explicit extractor; gallery-dl accepts public unauthenticated flat galleries; a separate opt-in admits bounded public chapter directory metadata. }
                 allow_original_fallback: { type: boolean, default: false, description: Client supports the original-attachment result; only guarded enabled cobalt with cookie-free default settings and a typed unsupported or not-media primary failure may return it. }
+                allow_chapter_listing: { type: boolean, default: false, description: Only gallery-dl on a supported public MangaDex title URL; returns unresolved chapter metadata rather than selectable files. }
                 owner_id: { type: [string, 'null'], minLength: 1, maxLength: 255, default: null, description: Trusted signed-gateway identity only. }
                 cookies_file: { type: [string, 'null'], minLength: 1, maxLength: 128, default: null, description: Trusted gateway-selected owner-scoped cookie filename for yt-dlp only. }
             example: {url: 'https://example.org/video', max_entries: 20, offset: 0}
@@ -1314,6 +1315,8 @@ components:
         id: { type: string }
         title: { type: string }
         selection_id: { type: [string, 'null'], pattern: '^[a-f0-9]{64}$', default: null }
+        chapter_source: { type: [string, 'null'], maxLength: 100, default: null, description: Canonical public chapter page; not an actual media URL or selection identity. }
+        chapter_page_count: { type: [integer, 'null'], minimum: 1, default: null }
         size_bytes: { type: [integer, 'null'], minimum: 0, default: null }
         size_estimate_bytes: { type: [integer, 'null'], minimum: 0, default: null }
     PreviewFormatOut:
@@ -1344,7 +1347,7 @@ components:
         extractor: { type: string }
         recording_engine: { type: [string, 'null'], enum: [streamlink, null], description: Present only for an enabled recording engine and a positively identified live provider page. }
         bbdown_engine: { type: [string, 'null'], enum: [bbdown, null], description: Present only for an enabled BBDown engine and a playlist whose same-video page indices were verified. }
-        kind: { type: string, enum: [playlist, video, original] }
+        kind: { type: string, enum: [playlist, video, original, chapters] }
         original_item_count: { type: [integer, 'null'], minimum: 1, maximum: 20, description: Present only for an original-attachment fallback; not a playlist selection. }
         entry_count: { type: [integer, 'null'], minimum: 0 }
         entries: { type: array, items: { $ref: '#/components/schemas/PreviewEntryOut' } }

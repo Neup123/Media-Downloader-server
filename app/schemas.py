@@ -21,12 +21,16 @@ class MediaPreviewIn(BaseModel):
     offset: int = Field(default=0, ge=0, le=100_000)
     engine: Literal["yt-dlp", "gallery-dl"] = "yt-dlp"
     allow_original_fallback: bool = Field(default=False, strict=True)
+    allow_chapter_listing: bool = Field(default=False, strict=True)
     owner_id: str | None = Field(default=None, min_length=1, max_length=255)
     cookies_file: str | None = Field(default=None, min_length=1, max_length=128)
 
     @model_validator(mode="after")
     def validate_gallery_window(self):
-        from app.gallery_selection import MAX_GALLERY_OFFSET
+        from app.gallery_selection import MAX_GALLERY_OFFSET, mangadex_source_id
+        if self.allow_chapter_listing and (self.engine != "gallery-dl" or self.allow_original_fallback
+                or self.cookies_file is not None or not mangadex_source_id(self.url, chapter=False)):
+            raise ValueError("Invalid public chapter directory request")
         if self.cookies_file is not None and (not self.owner_id or self.engine != "yt-dlp"):
             raise ValueError("Invalid preview cookie selection")
         if self.engine == "gallery-dl" and self.offset > MAX_GALLERY_OFFSET:
@@ -95,6 +99,8 @@ class PreviewEntryOut(PreviewMetadataOut):
     id: str
     title: str
     selection_id: str | None = Field(default=None, pattern=r"^[a-f0-9]{64}$")
+    chapter_source: str | None = Field(default=None, max_length=100)
+    chapter_page_count: int | None = Field(default=None, ge=1)
     # Optional extensions accepted before upstream flat-playlist metadata is
     # available. Do not invent bytes when the extractor omits these fields.
     size_bytes: int | None = Field(default=None, ge=0)
@@ -117,7 +123,7 @@ class MediaPreviewOut(PreviewMetadataOut):
     title: str
     id: str
     extractor: str
-    kind: Literal["playlist", "video", "original"]
+    kind: Literal["playlist", "video", "original", "chapters"]
     entry_count: int | None = Field(ge=0)
     entries: list[PreviewEntryOut]
     formats: list[PreviewFormatOut]
