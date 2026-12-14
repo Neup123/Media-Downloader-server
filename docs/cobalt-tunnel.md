@@ -42,4 +42,4 @@ Credentialed provider requests restrict origins and refuse redirects; the
 upstream flattened response-cookie updates are disabled. The original vault
 file is never changed. Only synthetic tests and the guarded native daemon
 smoke are in scope; live provider and production host acceptance are not established. The signed
-Nextcloud gateway must opt in separately for credentialed original preview. The standard image still excludes cobalt.
+Nextcloud gateway now forwards the explicit original-preview opt-in for eligible default settings, including a selected owner-scoped cookie (Nextcloud #356). The exact-head installed AppAPI/Chromium fixture passed; no actual authorized external provider was contacted. The standard image still excludes cobalt.
