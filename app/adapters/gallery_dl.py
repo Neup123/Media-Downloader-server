@@ -3,6 +3,7 @@ from __future__ import annotations
 import asyncio
 import re
 import sys
+import zipfile
 from contextlib import nullcontext
 from pathlib import Path
 from typing import Any, Awaitable, Callable
@@ -11,7 +12,9 @@ from app.adapters.process_env import downloader_environment
 from app.engine_failures import EngineFailure, EngineFailureKind, classify_cli_error
 from app.cookies import cookie_source_path, materialize_cookie_file
 from app.gallery_transport import commons_cli_options
-from app.gallery_selection import validate_gallery_selection_settings, validate_gallery_identity_settings
+from app.gallery_selection import (
+    validate_gallery_selection_settings, validate_gallery_identity_settings, validate_gallery_cbz_settings,
+)
 
 ProgressCallback = Callable[[dict[str, Any]], Awaitable[None]]
 LogCallback = Callable[[str], Awaitable[None]]
@@ -120,6 +123,7 @@ async def run_gallery_dl(
     effective = _effective_settings(global_settings, overrides)
     selection = validate_gallery_selection_settings(effective)
     identities = validate_gallery_identity_settings(effective)
+    pack_cbz = validate_gallery_cbz_settings(url, effective)
     workdir.mkdir(parents=True, exist_ok=True)
 
     argv = [
@@ -136,6 +140,10 @@ async def run_gallery_dl(
     ]
 
     argv.extend(commons_cli_options(url, flat=selection is not None or identities is not None))
+    if pack_cbz:
+        # Native pinned gallery-dl archive postprocessor; one service-owned
+        # directory and zero-padded original page numbers, not title templates.
+        argv.extend(["-D", str(workdir / "chapter"), "-f", "{page:>05}.{extension}", "--cbz"])
 
     if effective["proxy"]:
         argv.extend(["--proxy", effective["proxy"]])
@@ -163,9 +171,52 @@ async def run_gallery_dl(
         argv.append(url)
         files = await _execute_gallery_dl(argv, workdir, on_progress, on_log, is_cancelled)
         expected = len(identities) if identities is not None else selection[1] if selection is not None else None
+        if pack_cbz:
+            archive = workdir / "chapter.cbz"
+            if files != [archive] or archive.is_symlink():
+                raise RuntimeError("Chapter archive is incomplete; no files will be delivered")
+            await asyncio.to_thread(_verify_cbz, archive, expected)
+            return files
         if expected is not None and len(files) != expected:
             raise RuntimeError("Gallery selection changed or incomplete; no files will be delivered")
         return files
+
+
+_PAGE_NAME = re.compile(r"([0-9]{5})\.(jpg|jpeg|png|webp|gif)", re.IGNORECASE)
+
+
+def _verify_cbz(path: Path, expected: int) -> None:
+    """Verify only the native archive, never extract members into the workspace."""
+    try:
+        with zipfile.ZipFile(path) as archive:
+            members = archive.infolist()
+            if len(members) != expected:
+                raise ValueError("Wrong page count")
+            previous = 0
+            for entry in members:
+                match = _PAGE_NAME.fullmatch(entry.filename)
+                if (not match or entry.is_dir() or entry.file_size <= 0
+                        or entry.compress_type != zipfile.ZIP_STORED or entry.flag_bits & 1):
+                    raise ValueError("Invalid image member")
+                index = int(match.group(1))
+                if index <= previous:
+                    raise ValueError("Invalid page order or duplicate page")
+                previous = index
+                with archive.open(entry) as page:
+                    header = page.read(12)
+                extension = match.group(2).lower()
+                valid = (
+                    header.startswith(b"\xff\xd8\xff") if extension in {"jpg", "jpeg"}
+                    else header.startswith(b"\x89PNG\r\n\x1a\n") if extension == "png"
+                    else header.startswith((b"GIF87a", b"GIF89a")) if extension == "gif"
+                    else header[:4] == b"RIFF" and header[8:12] == b"WEBP"
+                )
+                if not valid:
+                    raise ValueError("Invalid image signature")
+            if archive.testzip() is not None:
+                raise ValueError("Invalid archive checksum")
+    except (OSError, ValueError, RuntimeError, zipfile.BadZipFile) as exc:
+        raise RuntimeError("Chapter archive is incomplete; no files will be delivered") from None
 
 
 async def _execute_gallery_dl(
