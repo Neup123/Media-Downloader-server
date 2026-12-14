@@ -160,6 +160,14 @@ class TelegramCredential(Base):
     ciphertext: Mapped[str] = mapped_column(Text, nullable=False)
 
 
+class OptionalSolverCredential(Base):
+    """Encrypted, scope-bound optional solver credential; no public serialization."""
+    __tablename__ = "optional_solver_credentials"
+
+    scope: Mapped[str] = mapped_column(String(80), primary_key=True)
+    ciphertext: Mapped[str] = mapped_column(Text, nullable=False)
+
+
 class DeliverySetting(Base):
     __tablename__ = "delivery_settings"
 

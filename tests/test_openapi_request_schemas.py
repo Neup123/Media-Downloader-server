@@ -17,10 +17,14 @@ from app.schemas import (
 )
 
 from app.pyload_manual_gateway import ManualOwnerIn, ManualScopeIn, ManualAnswerIn
+from app.optional_solver_gateway import VerificationScopeIn, VerificationStoreIn
 from app.telegram_gateway import ScopeIn, StartIn, CompleteIn, EligibilityIn
 
 
 OPERATIONS = {
+    ("post", "/verification/connection/status"): VerificationScopeIn,
+    ("post", "/verification/connection/store"): VerificationStoreIn,
+    ("post", "/verification/connection/disconnect"): VerificationScopeIn,
     ("post", "/pyload/manual/waiting"): ManualOwnerIn,
     ("post", "/pyload/manual/task"): ManualScopeIn,
     ("post", "/pyload/manual/answer"): ManualAnswerIn,

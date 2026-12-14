@@ -182,3 +182,18 @@ production admission remain outstanding.
 ### Worker verification state (candidate only)
 
 The existing owned package/task lease is authoritative. The worker polls it during an owned candidate transfer. A live manual task publishes `captcha-waiting` with `progress.verification_expires_at` (Unix seconds), not image bytes, native IDs or response tokens. The existing transition helper clears the deadline on resume, cancel, failure, delivery or recovery. A previously observed, still-owned, unconsumed expired challenge fails with `captcha_timeout`; successful completion wins over a stale wait. A waiting pyLoad transfer retains its engine lease, but releases one global scheduling slot for other engines. On resume there may temporarily be one extra transfer; no additional transfer is admitted until below the cap. This does not activate pyLoad in production or implement notifications or automatic solving.
+
+## Optional verification service credential storage
+
+The isolated candidate's trusted server API exposes POST
+`/api/v1/verification/connection/status`, `/store` and `/disconnect`.
+The server authenticates with the Core API key and must derive owner scope
+from signed identity; null is reserved for the instance administrator.
+The store accepts an opaque bounded API key, persists it in a scope- and
+credential-kind-bound Fernet envelope, and returns only own-scope configured
+presence. No provider endpoint, network request, automatic solving, key
+validation, payment or billing action is implemented here. A stored key is
+not a verified provider connection. Removing a personal key permits the
+internal selection helper to select a configured administrator key; a corrupt
+personal envelope fails closed instead. No user UI or external service is
+enabled; ordinary production Core still rejects these routes.

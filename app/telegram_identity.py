@@ -15,24 +15,19 @@ from sqlalchemy.orm import Session
 
 from app.adapters.telegram_candidate import TelegramIdentity, parse_telegram_post
 from app.db import TelegramCredential
-
-ADMIN_SCOPE = "admin:instance"
-
+from app.credential_scope import ADMIN_SCOPE, owner_scope, credential_cipher
 
 def _scope(owner_id: str | None) -> str:
-    if owner_id is None:
-        return ADMIN_SCOPE
-    if not isinstance(owner_id, str) or not 1 <= len(owner_id) <= 255 or not owner_id.strip():
-        raise ValueError("Invalid Telegram owner")
-    return "user:" + hashlib.sha256(owner_id.encode("utf-8")).hexdigest()
+    try:
+        return owner_scope(owner_id)
+    except ValueError:
+        raise ValueError("Invalid Telegram owner") from None
 
 
 def _cipher(key: str | None) -> Fernet:
     try:
-        if not key:
-            raise ValueError
-        return Fernet(key.encode("ascii"))
-    except (ValueError, TypeError, UnicodeError, AttributeError):
+        return credential_cipher(key)
+    except ValueError:
         raise ValueError("A valid encryption key is required for Telegram") from None
 
 
