@@ -208,3 +208,7 @@ saved mode reads back, and the other daemon remains Off without a process.
 The existing native listener, package handoff, WebDAV and teardown checks
 remain. This is not a production availability claim; the pyLoad candidate
 still reports production activation unavailable.
+
+### Synthetic owned manual-answer resume acceptance
+
+The disposable WebDAV smoke now installs a fixture-only upstream downloader plugin into its newly generated pyLoad profile. It matches only the fixed network-none local fixture, asserts zero capabilities and no external network, uses the actual upstream manual image task factory and requires a fixed synthetic test response before the ordinary file transfer. The existing worker must persist the owned waiting state and free the global slot; the real authenticated Core HTTP boundary must deny anonymous and cross-owner reads and responses, expose the bounded owned image, accept one response, reject replay, clear waiting metadata and complete the existing verified WebDAV delivery. The local no-owner smoke remains unchanged. This is not a real provider challenge, automatic solving, native Nextcloud UI or production admission. The fixture is never installed by the production build.
