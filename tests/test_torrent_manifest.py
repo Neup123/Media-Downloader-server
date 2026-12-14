@@ -204,8 +204,8 @@ def test_remote_torrent_body_status_and_size_bounds():
         stream.feed_eof()
         return await _read_response(stream)
     data = b"d4:infod4:name4:test6:lengthi1eee"
-    assert asyncio.run(read(data+b"\\n200")) == data
-    for invalid in (data+b"\\n302", data+b"\\n404", b"html"+b"\\n200", b"d"+b"x"*MAX_TORRENT_BYTES+b"e\\n200"):
+    assert asyncio.run(read(data+b"\n200")) == data
+    for invalid in (data+b"\n302", data+b"\n404", b"html"+b"\n200", b"d"+b"x"*MAX_TORRENT_BYTES+b"e\n200"):
         with pytest.raises(ValueError):
             asyncio.run(read(invalid))
 
