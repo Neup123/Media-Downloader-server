@@ -120,3 +120,19 @@ fixture jobs cannot resolve a binding. No database or public response gains
 these upstream identifiers, and the registry remains closed. The actual
 isolated package smoke asserts registration and revocation. A real daemon
 manual-task API, signed Nextcloud answer route and notification remain open.
+
+## Private candidate manual-image boundary
+
+The disposable launcher now installs the exact package/file/label binding
+hook and a private, authenticated loopback-only human image-response API.
+Only a canonical upstream administrator API key (not a browser session)
+can access it. Each call checks the current queued package and its single
+file before reading a bounded textual raster-image task or accepting a
+single manual response. No URL, file path, token, or interactive challenge
+is returned. API responses are not cached. Actual Flask and native API-key
+authentication run against a generated disposable profile; two dummy tasks
+with identical source URLs test denial, separate responses and replay.
+The real isolated daemon smoke also confirms the private listener rejects
+unauthenticated requests. These routes are not installed in production,
+not exposed to Nextcloud, and do not implement any solver. Live provider,
+Core-to-daemon gateway, signed UI and notification acceptance remain open.
