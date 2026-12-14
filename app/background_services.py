@@ -65,6 +65,8 @@ class Service:
     state: ServiceState = ServiceState.STOPPED
     error: str | None = None
     users: set = field(default_factory=set)
+    # One bounded read-only request; never represented by a fake database Job.
+    inspection: object | None = field(default=None, repr=False)
     logs: set = field(default_factory=set)
     idle: asyncio.Task | None = None
     reader: asyncio.Task | None = None
@@ -72,6 +74,10 @@ class Service:
     applied_mode: ServiceMode = ServiceMode.OFF
     cobalt_key: str | None = field(default=None, repr=False)
     cobalt_key_dir: tempfile.TemporaryDirectory | None = field(default=None, repr=False)
+
+    @property
+    def has_leases(self) -> bool:
+        return bool(self.users) or self.inspection is not None
 
     def transition(self, target: ServiceState) -> None:
         if not isinstance(target, ServiceState) or target not in SERVICE_TRANSITIONS[self.state]:
@@ -157,15 +163,58 @@ class BackgroundServices:
                 and self.settings.cobalt_api_url in (
                     "http://127.0.0.1:9000", "http://127.0.0.1:9000/"))
 
+    def _cobalt_live(self, service):
+        return (self.cobalt_candidate_allowed() and not self.closed
+                and self.mode("cobalt") != ServiceMode.OFF
+                and service.state == ServiceState.RUNNING
+                and service.process is not None and service.process.returncode is None
+                and bool(service.cobalt_key))
+
     def cobalt_authorization(self, job_id):
-        """Only an admitted live service lease may obtain its ephemeral API key."""
+        """Only an admitted live job lease may obtain its ephemeral API key."""
         service = self.services["cobalt"]
-        if (not self.cobalt_candidate_allowed() or self.closed or self.mode("cobalt") == ServiceMode.OFF
-                or job_id not in service.users or service.state != ServiceState.RUNNING
-                or not service.process or service.process.returncode is not None
-                or not service.cobalt_key):
+        if job_id not in service.users or not self._cobalt_live(service):
             raise RuntimeError("Authenticated cobalt service lease required")
         return service.cobalt_key
+
+    async def inspect_cobalt(self, url):
+        """One bounded, guarded read-only lease, with no Job or progress writes.
+
+        The inspection slot is absent -> held -> absent. The manager owns all
+        writes under the same service lock as job acquisition and mode changes.
+        Off/shutdown revokes the slot; a stale result is never accepted after
+        revocation or a process-generation change.
+        """
+        from app.adapters.cobalt_tunnel import eligible_single_post, inspect_cobalt_post
+        if not eligible_single_post(url) or not self.cobalt_candidate_allowed():
+            raise RuntimeError("cobalt inspection unavailable")
+        service = self.services["cobalt"]
+        token = object()
+        try:
+            async with asyncio.timeout(self.readiness_timeout + 35):
+                async with service.lock:
+                    if (self.closed or self.mode("cobalt") == ServiceMode.OFF
+                            or service.inspection is not None or not self.cobalt_candidate_allowed()):
+                        raise RuntimeError("cobalt inspection unavailable")
+                    service.inspection = token
+                    await self._prepare_lease_locked("cobalt")
+                    if not self._cobalt_live(service):
+                        raise RuntimeError("Authenticated cobalt service lease required")
+                    process = service.process
+                    key = service.cobalt_key
+                result = await inspect_cobalt_post(
+                    url=url, base_url=self.settings.cobalt_api_url, api_key=key,
+                )
+                async with service.lock:
+                    if (service.inspection is not token or service.process is not process
+                            or service.cobalt_key != key or not self._cobalt_live(service)):
+                        raise RuntimeError("cobalt inspection revoked")
+                    return result
+        finally:
+            async with service.lock:
+                if service.inspection is token:
+                    service.inspection = None
+                    self._schedule_idle_stop_locked("cobalt")
 
     def pyload_candidate_authorization(self, job_id):
         """Only the isolated worker's live lease may access the candidate key."""
@@ -353,6 +402,15 @@ class BackgroundServices:
             if job_id:
                 self.phase(job_id, name, None)
 
+    async def _prepare_lease_locked(self, name):
+        service = self.services[name]
+        if self.closed or self.mode(name) == ServiceMode.OFF:
+            raise RuntimeError(f"{name} service is off")
+        if service.idle:
+            service.idle.cancel()
+            service.idle = None
+        await self._start(name)
+
     async def acquire(self, name, job_id):
         service = self.services[name]
         # Publish before waiting for the lock/readiness, including shared boots.
@@ -361,12 +419,7 @@ class BackgroundServices:
         service.logs.add(job_id)
         try:
             async with service.lock:
-                if self.closed or self.mode(name) == "off":
-                    raise RuntimeError(f"{name} service is off")
-                if service.idle:
-                    service.idle.cancel()
-                    service.idle = None
-                await self._start(name)
+                await self._prepare_lease_locked(name)
                 service.users.add(job_id)
         except BaseException:
             # A revoked mode or cancellation while waiting for the lock must
@@ -382,16 +435,20 @@ class BackgroundServices:
             service.users.discard(job_id)
             service.logs.discard(job_id)
             self.phase(job_id, name, None)
-            if not service.users and self.mode(name) == "on-demand" and not self.closed:
-                if service.idle:
-                    service.idle.cancel()
-                service.idle = asyncio.create_task(self._idle_stop(name, job_id))
+            self._schedule_idle_stop_locked(name, job_id)
+
+    def _schedule_idle_stop_locked(self, name, job_id=None):
+        service = self.services[name]
+        if not service.has_leases and self.mode(name) == ServiceMode.ON_DEMAND and not self.closed:
+            if service.idle:
+                service.idle.cancel()
+            service.idle = asyncio.create_task(self._idle_stop(name, job_id))
 
     async def _idle_stop(self, name, job_id):
         await asyncio.sleep(self.grace)
         service = self.services[name]
         async with service.lock:
-            if not service.users and self.mode(name) == "on-demand":
+            if not service.has_leases and self.mode(name) == ServiceMode.ON_DEMAND:
                 await self._stop(name, job_id)
                 service.logs.clear()
             service.idle = None
@@ -408,7 +465,9 @@ class BackgroundServices:
         service.applied_mode = mode
         if mode == ServiceMode.ALWAYS:
             await self._start(name)
-        elif mode == ServiceMode.OFF or not service.users:
+        elif mode == ServiceMode.OFF or not service.has_leases:
+            if mode == ServiceMode.OFF:
+                service.inspection = None
             await self._stop(name)
             service.logs.clear()
             if mode == ServiceMode.OFF:
@@ -504,6 +563,7 @@ class BackgroundServices:
                 await asyncio.gather(service.idle, return_exceptions=True)
                 service.idle = None
             async with service.lock:
+                service.inspection = None
                 await self._stop(name)
                 service.users.clear()
                 service.logs.clear()
