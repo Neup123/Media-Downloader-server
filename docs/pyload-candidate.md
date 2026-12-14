@@ -178,3 +178,7 @@ not demonstrate an actual provider challenge through the native UI.
 A combined live manual challenge through every layer, UI/notification
 acceptance, external authorized hoster and premium-account acceptance, and
 production admission remain outstanding.
+
+### Worker verification state (candidate only)
+
+The existing owned package/task lease is authoritative. The worker polls it during an owned candidate transfer. A live manual task publishes `captcha-waiting` with `progress.verification_expires_at` (Unix seconds), not image bytes, native IDs or response tokens. The existing transition helper clears the deadline on resume, cancel, failure, delivery or recovery. A previously observed, still-owned, unconsumed expired challenge fails with `captcha_timeout`; successful completion wins over a stale wait. A waiting pyLoad transfer retains its engine lease, but releases one global scheduling slot for other engines. On resume there may temporarily be one extra transfer; no additional transfer is admitted until below the cap. This does not activate pyLoad in production or implement notifications or automatic solving.

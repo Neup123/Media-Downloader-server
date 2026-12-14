@@ -402,6 +402,25 @@ class BackgroundServices:
                     "image_base64": task["image_base64"],
                     "seconds_remaining": max(0, int(previous.deadline - now))}
 
+    async def pyload_wait_deadline(self, job_id, owner_id, *, was_waiting=False):
+        """Worker poll: derive state from the existing live owned task, never raw IDs."""
+        from app.engine_failures import EngineFailure, EngineFailureKind
+        view = await self.read_pyload_manual_task(job_id, owner_id)
+        service = self.services["pyload"]
+        async with service.lock:
+            binding = self._owned_pyload_binding_locked(service, job_id, owner_id)
+            task = service.pyload_manual_tasks.get(job_id)
+            if binding is None or task is None or task.binding is not binding or task.consumed:
+                return None
+            remaining = task.deadline - time.monotonic()
+            if remaining <= 0:
+                if was_waiting:
+                    raise EngineFailure(EngineFailureKind.CAPTCHA_TIMEOUT, "Owned manual verification expired")
+                return None
+            if view is None or view["verification_id"] != task.token:
+                return None
+            return time.time() + remaining
+
     async def list_pyload_manual_waiting(self, owner_id):
         """Live, owner-filtered waiting summaries; never expose answer tokens or images."""
         service = self.services["pyload"]

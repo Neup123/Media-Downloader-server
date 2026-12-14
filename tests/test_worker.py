@@ -165,3 +165,33 @@ def test_delivery_completion_status_distinguishes_existing_collision():
     assert delivery_completion_status(renamed) == JobStatus.COMPLETED
     assert delivery_completion_status(verified) == JobStatus.COMPLETED
     assert delivery_completion_status([verified[0], skipped[0]]) == JobStatus.SKIPPED
+
+
+def test_owned_pyload_wait_frees_global_slot_but_retains_engine_cap(settings):
+    from dataclasses import replace
+    engine = make_engine(settings.database_url)
+    initialize_database(engine)
+    sessions = make_session_factory(engine)
+    worker = JobWorker(sessions, replace(settings, max_concurrent_downloads=1))
+    try:
+        with sessions() as session:
+            waiting = Job(url="https://example.test/fixture.bin", engine="pyload",
+                          status="captcha-waiting", owner_id="fixture")
+            queued = Job(url="https://example.test/other", engine="generic", status="queued")
+            session.add_all([waiting, queued])
+            session.commit()
+            job_id, other_id = waiting.id, queued.id
+        marker = object()
+        worker._active.add(marker)
+        worker._active_jobs[job_id] = marker
+        worker._active_engines[job_id] = "pyload"
+        assert worker._available_slots() == 1
+        with sessions() as session:
+            other = session.get(Job, other_id)
+            selected = worker._select_queued_jobs([session.get(Job, job_id), other], 1)
+            assert [job.id for job in selected] == [other_id]
+            session.get(Job, job_id).status = "downloading"
+            session.commit()
+        assert worker._available_slots() == 0
+    finally:
+        engine.dispose()

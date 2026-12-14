@@ -161,3 +161,25 @@ def test_failure_reason_is_typed_and_cleared_on_retry():
     transition_job(job, JobStatus.STARTING)
     transition_job(job, JobStatus.FAILED)
     assert job.failure_reason is None
+
+
+def test_owned_manual_wait_transitions_and_deadline_cleanup():
+    from app.job_states import JobFailureReason
+    job = make_job("starting")
+    progress = {"state": "captcha-waiting", "verification_expires_at": 2000000000.0}
+    with pytest.raises(InvalidJobTransition):
+        transition_job(job, JobStatus.CAPTCHA_WAITING, progress=progress)
+    job.engine = "pyload"
+    job.owner_id = "fixture"
+    with pytest.raises(InvalidJobTransition):
+        transition_job(job, JobStatus.CAPTCHA_WAITING, progress={"state": "captcha-waiting"})
+    transition_job(job, JobStatus.CAPTCHA_WAITING, progress=progress)
+    assert job.status == "captcha-waiting" and job.finished_at is None
+    transition_job(job, JobStatus.DOWNLOADING)
+    assert "verification_expires_at" not in job.progress
+    transition_job(job, JobStatus.CAPTCHA_WAITING, progress=progress)
+    transition_job(job, JobStatus.FAILED, failure_reason=JobFailureReason.CAPTCHA_TIMEOUT)
+    assert job.failure_reason == "captcha_timeout"
+    assert "verification_expires_at" not in job.progress
+    requeue_job(job, reason="retry")
+    assert job.status == "queued" and job.failure_reason is None
