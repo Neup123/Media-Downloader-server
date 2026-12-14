@@ -13,6 +13,7 @@ import pytest
 
 from app.adapters.gallery_dl import _verify_cbz, run_gallery_dl
 from app.gallery_selection import gallery_url_identity
+from app.gallery_preview import inspect_gallery_dl
 from app.main import validate_engine_settings
 
 CHAPTER = "https://mangadex.org/chapter/01234567-89ab-cdef-0123-456789abcdef"
@@ -82,7 +83,7 @@ def test_real_pinned_cbz_contains_only_selected_pages_in_original_order(tmp_path
         "    yield Message.Directory, '', {'title': 'Fixture', 'chapter_id': self.uuid}\n"
         "    for page in self.request(root + '/pages.json').json():\n"
         "        yield Message.Url, root + '/' + str(page) + '.png', "
-        "{'page': page, 'filename': str(page), 'extension': 'png', 'chapter_id': self.uuid}\n"
+        "{'page': page, 'title': 'Fixture', 'filename': str(page), 'extension': 'png', 'chapter_id': self.uuid}\n"
         "MangadexChapterExtractor.items = fixture_items\n"
     )
     monkeypatch.setenv("PYTHONPATH", str(hooks) + os.pathsep + os.environ.get("PYTHONPATH", ""))
@@ -105,6 +106,13 @@ def test_real_pinned_cbz_contains_only_selected_pages_in_original_order(tmp_path
             global_settings={}, overrides=overrides, cookie_dir=tmp_path / "cookies",
             on_progress=noop, on_log=noop, is_cancelled=no))
     try:
+        preview = asyncio.run(inspect_gallery_dl(CHAPTER, executable=executable, max_entries=2, offset=0))
+        assert [row["title"] for row in preview["entries"]] == ["Page 1", "Page 2"]
+        assert preview["next_offset"] == 2
+        final = asyncio.run(inspect_gallery_dl(CHAPTER, executable=executable, max_entries=2, offset=2))
+        assert [row["title"] for row in final["entries"]] == ["Page 3"]
+        assert not final["has_more"]
+        assert {preview["entries"][0]["selection_id"], final["entries"][0]["selection_id"]} == set(ids)
         files = download("packed")
         assert files == [tmp_path / "packed" / "chapter.cbz"]
         with zipfile.ZipFile(files[0]) as archive:
