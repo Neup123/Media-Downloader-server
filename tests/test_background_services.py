@@ -474,3 +474,38 @@ def test_inspection_rejects_disabled_or_non_post_before_start(client, settings, 
         finally:
             await manager.close()
     asyncio.run(run())
+
+
+def test_shutdown_revokes_inspection_and_reaps_child(client, settings, monkeypatch):
+    async def run():
+        manager, _ = setup_service(client, settings)
+        inspection_fixture(manager, monkeypatch)
+        entered, finish = asyncio.Event(), asyncio.Event()
+
+        async def probe(**kwargs):
+            entered.set()
+            await finish.wait()
+            return (None,)
+
+        monkeypatch.setattr("app.adapters.cobalt_tunnel.inspect_cobalt_post", probe)
+        source = "https://www.instagram.com/p/ABC_123/"
+        task = asyncio.create_task(manager.inspect_cobalt(source))
+        try:
+            await asyncio.wait_for(entered.wait(), 3)
+            service = manager.services["cobalt"]
+            child = service.process
+            await manager.close()
+            assert service.inspection is None
+            assert child.returncode is not None
+            finish.set()
+            with pytest.raises(RuntimeError, match="inspection revoked"):
+                await task
+            with pytest.raises(RuntimeError, match="inspection unavailable"):
+                await manager.inspect_cobalt(source)
+        finally:
+            finish.set()
+            if not task.done():
+                task.cancel()
+                await asyncio.gather(task, return_exceptions=True)
+            await manager.close()
+    asyncio.run(run())
