@@ -18,6 +18,7 @@ from app.adapters.svtplay import run_svtplay
 from app.adapters.get_sauce import run_get_sauce
 from app.adapters.yt_dlp import run_ytdlp
 from app.adapters.cobalt_tunnel import eligible_single_post, run_cobalt_tunnel
+from app.adapters.cobalt_cookies import selected_cookie_payload
 from app.engine_failures import EngineFailure, EngineFailureKind, YouGetFallbackFailure
 from app.adapters.streamlink import run_streamlink
 from app.adapters.raw_manifest import run_manifest
@@ -312,22 +313,33 @@ class JobWorker:
 
     async def _cobalt_fallback(self, *, primary, job_id, url, workdir,
                                global_settings, overrides, on_progress, on_log,
-                               is_cancelled):
+                               is_cancelled, owner_id=None, cookie_dir=None):
         """One secondary attempt; preserve primary errors and job identity.
 
-        Never downgrade credentials, selections, playlists or custom format
-        contracts. The original engine slot and deadline cover both attempts.
+        Explicit selections and modified formats remain ineligible. A vault
+        credential is usable only inside a dedicated process generation.
         """
+        filename = overrides.get("cookies_file")
+        private = bool(filename and owner_id and cookie_dir is not None
+                       and not global_settings.get("cookies_file"))
+        checked_overrides = ({k: v for k, v in overrides.items() if k != "cookies_file"}
+                             if private else overrides)
         if (primary.kind not in {EngineFailureKind.UNSUPPORTED, EngineFailureKind.NO_OUTPUT}
                 or not eligible_single_post(url)
-                or not cobalt_original_settings(global_settings, overrides)
+                or not cobalt_original_settings(global_settings, checked_overrides)
                 or not self.services.cobalt_candidate_allowed()
                 or self.services.mode("cobalt") == "off"):
             raise primary
         if await is_cancelled():
             raise asyncio.CancelledError
         try:
-            await self.services.acquire("cobalt", job_id)
+            private_key = None
+            if private:
+                payload = selected_cookie_payload(settings=self.settings, owner_id=owner_id,
+                                                  url=url, directory=cookie_dir, filename=filename)
+                private_key = await self.services.acquire_cobalt_private(job_id, owner_id, url, payload)
+            else:
+                await self.services.acquire("cobalt", job_id)
             try:
                 if await is_cancelled():
                     raise asyncio.CancelledError
@@ -343,7 +355,10 @@ class JobWorker:
                     on_log=on_log, is_cancelled=is_cancelled,
                 )
             finally:
-                await self.services.release("cobalt", job_id)
+                if private_key is not None:
+                    await self.services.release("cobalt", job_id, private_key=private_key)
+                else:
+                    await self.services.release("cobalt", job_id)
         except asyncio.CancelledError:
             raise
         except Exception:
@@ -524,6 +539,7 @@ class JobWorker:
                             primary=primary, job_id=job_id, url=url, workdir=workdir,
                             global_settings=global_settings, overrides=overrides,
                             on_progress=on_progress, on_log=on_log, is_cancelled=is_cancelled,
+                            owner_id=owner_id, cookie_dir=cookie_dir,
                         )
                         output_engine = "cobalt"
                 elif engine == "gallery-dl":

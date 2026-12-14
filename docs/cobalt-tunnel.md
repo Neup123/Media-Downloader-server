@@ -19,3 +19,25 @@ completion manifest is published; only verified recovery retains it.
 This slice deliberately leaves preview recovery, carousel handling, cookie
 translation, external provider acceptance and native UI attribution open.
 The candidate is not a generally released engine.
+
+
+## Owner-scoped credential candidate
+
+Only a default single-post yt-dlp job with a verified per-owner or exact-host
+administrator-provisioned vault selection may translate cookies. The adapter
+uses only secure, unexpired, domain-wide root-path cookies for the supported
+Instagram and YouTube families; ambiguous, unrelated, invalid or otherwise
+unrepresentable exports fail closed. No retry on an explicit authentication,
+access-denied or rate-limit failure. No credentials in standalone global
+settings or the shared resolver preview path.
+
+Under the existing service lock, the lease moves from absent to exclusive
+reserved/active, then to absent only after the dedicated child exits, its
+output is drained and its temporary HOME/cookie files are removed. A failed
+stop remains quarantined. Other jobs cannot use its API key, share its process
+or restart it. The native loader finishes before the local API listens.
+Credentialed provider requests restrict origins and refuse redirects; the
+upstream flattened response-cookie updates are disabled. The original vault
+file is never changed. Only synthetic tests and the guarded native daemon
+smoke are in scope; live provider, host and credentialed preview acceptance
+are not established. The standard image still excludes cobalt.
