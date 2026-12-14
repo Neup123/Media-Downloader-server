@@ -453,6 +453,8 @@ def create_app(settings: Settings | None = None, start_worker: bool = True) -> F
             result["capabilities"] = ["origin-scoped-cookies-v1"]
         elif engine_name == "streamlink":
             result["capabilities"] = ["domain-scoped-cookie-file-v1"]
+        elif engine_name == "gallery-dl":
+            result["capabilities"] = ["selected-chapter-cbz-v1"]
         return result
 
     @app.get("/api/v1/engines/{engine_name}/settings", response_model=EngineSettingsOut | BackgroundServiceSettingsOut, tags=["engines"])
