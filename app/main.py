@@ -51,7 +51,7 @@ from app.job_states import JobStatus, JobFailureReason, TERMINAL_STATUSES, ACTIV
 from app.delivery import DeliveryError, serialize_delivery, set_delivery_settings, encrypt_job_delivery, verify_delivery_destination
 from app.schemas import CookieUploadIn, CookieFileOut, CookieUploadedOut, CookieDeletedOut, DeliverySettingsIn, DeliverySettingsOut, DeliveryTestOut, EngineStatusOut, EngineOptionsOut, EngineSettingsIn, EngineSettingsOut, EngineRuleInput, EngineRuleOrderInput, PresetInput, JobBatchCreate, JobCreate, JobBatchOut, JobOut, MediaPreviewIn, TorrentManifestIn, MediaPreviewOut, TorrentManifestOut, DirectMetadataIn, DirectMetadataOut
 from app.security import SourceResolutionError, UnsafeUrlError, preflight_source_dns, validate_target_url, supported_url_schemes
-from app.worker import ENGINE_DEFAULTS, ENGINE_DESCRIPTIONS, JobWorker
+from app.worker import ENGINE_DEFAULTS, ENGINE_DESCRIPTIONS, JobWorker, cobalt_original_settings
 from app.schemas import EnginePolicyIn, EnginePolicyOut, ProvidedCookieOut, ProvidedCookieDeletedOut
 from app.recording import can_request_stop, request_recording_stop
 from app.telegram_gateway import PREFIX as TELEGRAM_CONNECTION_PREFIX, create_telegram_coordinator, telegram_router
@@ -238,7 +238,36 @@ def create_app(settings: Settings | None = None, start_worker: bool = True) -> F
                 except (ValueError, OSError):
                     raise PreviewError("Media preview could not be checked") from None
                 if source is None:
-                    result = await inspect_ytdlp(url, max_entries=payload.max_entries, offset=payload.offset)
+                    try:
+                        result = await inspect_ytdlp(url, max_entries=payload.max_entries, offset=payload.offset)
+                    except PreviewError as primary:
+                        # Old clients keep the exact existing failure contract.
+                        # Never interpret auth, network or ambiguous errors as
+                        # permission to attempt another unauthenticated engine.
+                        saved = session.get(EngineSetting, "yt-dlp")
+                        if (not payload.allow_original_fallback or payload.offset != 0
+                                or payload.cookies_file is not None
+                                or primary.reason_code not in {"unsupported_domain", "not_media"}
+                                or not cobalt_original_settings(saved.settings if saved else {})):
+                            raise
+                        try:
+                            kinds = await service_manager().inspect_cobalt(url)
+                        except (EngineFailure, RuntimeError, TimeoutError, ValueError, OSError):
+                            raise primary from None
+                        if not 1 <= len(kinds) <= 20:
+                            raise primary
+                        # Do not advertise a playable format, actual filename,
+                        # collection selection or successful media transfer.
+                        return {
+                            "title": "Original attachment", "id": "", "extractor": "cobalt",
+                            "kind": "original", "entry_count": 0, "entries": [],
+                            "formats": [], "subtitle_languages": [],
+                            "thumbnail": None, "duration": None, "timestamp": None,
+                            "release_timestamp": None, "upload_date": None, "live_status": None,
+                            "is_live": None, "offset": 0, "max_entries": payload.max_entries,
+                            "ordering": "source", "has_more": False, "next_offset": None,
+                            "original_item_count": len(kinds),
+                        }
                 else:
                     result = await preview_with_cookie(url, source, payload.cookies_file, session,
                                                        max_entries=payload.max_entries, offset=payload.offset)
