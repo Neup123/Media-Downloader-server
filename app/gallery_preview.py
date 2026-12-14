@@ -3,7 +3,7 @@
 Uses the pinned gallery-dl CLI's documented --dump-json and --range flags.
 Only flat direct-file message streams are supported. Child extractors are
 not recursively resolved: chapter selection needs its own stable contract.
-No public endpoint enables this primitive until submission routing agrees.
+The authenticated Core preview endpoint uses this same flat selection contract.
 """
 from __future__ import annotations
 
@@ -20,7 +20,7 @@ from app.discovery import (
 )
 
 from app.gallery_transport import commons_cli_options
-from app.gallery_selection import MAX_GALLERY_OFFSET, MAX_GALLERY_PAGE, gallery_url_identity
+from app.gallery_selection import MAX_GALLERY_OFFSET, MAX_GALLERY_PAGE, gallery_url_identity, is_mangadex_chapter
 
 
 def _validate_window(max_entries: int, offset: int) -> None:
@@ -54,7 +54,8 @@ def _public_thumbnail(value: object) -> str | None:
         return None
 
 
-def summarize_gallery_messages(messages: object, max_entries: int, offset: int = 0) -> dict:
+def summarize_gallery_messages(messages: object, max_entries: int, offset: int = 0, *,
+                               chapter_id: str | None = None) -> dict:
     _validate_window(max_entries, offset)
     if not isinstance(messages, list):
         raise PreviewError("Invalid gallery metadata response")
@@ -80,12 +81,21 @@ def summarize_gallery_messages(messages: object, max_entries: int, offset: int =
         if len(entries) >= max_entries + 1:
             raise PreviewError("Gallery extractor exceeded the requested range")
         index = offset + len(entries) + 1
+        if chapter_id is not None:
+            # The pinned chapter extractor emits the same chapter title for
+            # every page. Use its explicit page number, not that title or the
+            # CDN filename. Require the exact requested chapter and range.
+            if (data.get("chapter_id") != chapter_id or type(data.get("page")) is not int
+                    or data["page"] != index):
+                raise PreviewError("Chapter page metadata did not match the requested source and order")
+            entry_title = f"Page {index}"
+        else:
+            entry_title = _safe_title(data.get("title")) or _safe_title(data.get("filename")) or f"Item {index}"
         # Do not expose arbitrary source IDs (they may be URLs), actual file
         # URLs, metadata dictionaries, tokens, cookies or HTTP headers.
         entries.append({
             "id": str(index),
-            "title": _safe_title(data.get("title")) or _safe_title(data.get("filename"))
-                     or f"Item {index}",
+            "title": entry_title,
             "thumbnail": _public_thumbnail(data.get("thumbnail")),
             "filesize": _optional_bytes(data.get("filesize")),
         })
@@ -134,6 +144,7 @@ async def inspect_gallery_dl(
             messages = json.loads(raw)
         except (ValueError, UnicodeDecodeError) as exc:
             raise PreviewError("Gallery engine returned invalid metadata") from exc
-        return summarize_gallery_messages(messages, max_entries, offset)
+        chapter_id = urlsplit(url).path.strip("/").split("/")[-1] if is_mangadex_chapter(url) else None
+        return summarize_gallery_messages(messages, max_entries, offset, chapter_id=chapter_id)
     finally:
         await terminate_preview_process(process)
