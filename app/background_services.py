@@ -46,7 +46,9 @@ SERVICE_TRANSITIONS = {
     ServiceState.STOPPED: frozenset({ServiceState.STOPPED, ServiceState.STARTING, ServiceState.STOPPING}),
     ServiceState.STARTING: frozenset({ServiceState.RUNNING, ServiceState.STOPPING, ServiceState.STOPPED}),
     ServiceState.RUNNING: frozenset({ServiceState.STARTING, ServiceState.STOPPING, ServiceState.STOPPED}),
-    ServiceState.STOPPING: frozenset({ServiceState.STOPPED, ServiceState.RUNNING}),
+    # A cancelled stop retains its process handle. Resuming the same stop
+    # under the service lock is idempotent and must precede any new boot.
+    ServiceState.STOPPING: frozenset({ServiceState.STOPPING, ServiceState.STOPPED, ServiceState.RUNNING}),
 }
 MODES = frozenset(ServiceMode)
 logger = logging.getLogger(__name__)
@@ -479,6 +481,10 @@ class BackgroundServices:
             raise RuntimeError("Exclusive cobalt lease cannot be restarted or shared")
         if self.closed or self.mode(name) == "off":
             raise RuntimeError(f"{name} service is off")
+        if service.state == ServiceState.STOPPING:
+            await self._stop(name)
+            if service.process is not None:
+                raise RuntimeError(f"{name} service did not start: interrupted stop could not be completed")
         if service.process and service.process.returncode is None:
             if service.state == "running" and service.error is None:
                 return
@@ -858,11 +864,13 @@ class BackgroundServices:
     async def close(self):
         self.closed = True
         for name, service in self.services.items():
-            if service.idle:
-                service.idle.cancel()
-                await asyncio.gather(service.idle, return_exceptions=True)
-                service.idle = None
+            # The idle task may already hold this lock and be reaping its
+            # process. Never cancel it in the middle of that stop operation.
             async with service.lock:
+                if service.idle:
+                    service.idle.cancel()
+                    await asyncio.gather(service.idle, return_exceptions=True)
+                    service.idle = None
                 service.inspection = None
                 await self._stop(name)
                 service.users.clear()
