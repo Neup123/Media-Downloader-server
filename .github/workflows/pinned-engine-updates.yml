@@ -369,14 +369,7 @@ jobs:
             *) echo "::error::Cannot establish registry tag absence; refusing publication"; exit 1 ;;
           esac
           # Add release metadata only, without resolving runtime dependencies again.
-          docker build --pull=false --network none \
-            --label "org.opencontainers.image.source=https://github.com/$GITHUB_REPOSITORY" \
-            --label "org.opencontainers.image.revision=$merged_sha" \
-            --label "org.opencontainers.image.version=$version" \
-            -t "$IMAGE:$version" - <<'DOCKERFILE'
-          FROM downloader-server:engine-candidate
-          DOCKERFILE
-          test "$(docker image inspect --format '{{json .RootFS.Layers}}' "$IMAGE:$version")" = "$(docker image inspect --format '{{json .RootFS.Layers}}' "$ACCEPTED_CANDIDATE_IMAGE_ID")"
+          bash scripts/label_accepted_engine_image.sh downloader-server:engine-candidate "$ACCEPTED_CANDIDATE_IMAGE_ID" "$IMAGE:$version" "$merged_sha" "$version"
           release_id=$(docker image inspect --format '{{.Id}}' "$IMAGE:$version")
           [[ "$release_id" =~ ^sha256:[0-9a-f]{64}$ ]]
           docker push "$IMAGE:$version"
