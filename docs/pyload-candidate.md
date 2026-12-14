@@ -94,3 +94,18 @@ promotion. The same scope identifies the optional cobalt Docker target once
 present. A future stable production pyLoad pin takes precedence over an old
 local candidate. Missing or changed installer wiring fails closed rather than
 silently dropping the component from the watch.
+
+## Manual verification ownership candidate
+
+The existing global CAPTCHA API is not an owner-scoped API. The candidate
+hook captures the originating upstream file and package identity at the
+actual BaseCaptcha factory call, using a context-local binding and task
+object identity. An unbound global task, wrong file, wrong package, expired
+or removed task never qualifies as an owned waiting task. The isolated test
+runs actual image, interactive and invisible factory entry points using
+synthetic local fixtures, including simultaneous files with the same URL.
+No external challenge or solver, answer route, user account, UI, or
+production activation is included. The next integration must bind these
+upstream identities to Core's authenticated job owner, retain exclusive
+service control, and enforce expiry and revocation before exposing any
+manual challenge. The hook is not installed by the production build.
