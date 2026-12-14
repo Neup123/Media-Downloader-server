@@ -59,6 +59,27 @@ paths:
         '404': { description: Telegram candidate runtime is disabled }
         '422': { description: Invalid request or current login challenge }
         '503': { description: Connection operation unavailable }
+  /telegram/connection/eligibility:
+    post:
+      operationId: telegramConnectionEligibility
+      summary: Check whether an exact Telegram post needs a connection
+      description: Read-only trusted gateway check. No provider request; does not reveal the selected account or validate live authorization. Disabled unless the guarded runtime is enabled.
+      tags: [engines]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/TelegramEligibilityIn' }
+      responses:
+        '200':
+          description: Secret-free requirement result
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/TelegramEligibilityOut' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '404': { description: Telegram candidate runtime is disabled }
+        '422': { description: Invalid Telegram post }
+        '503': { description: Connection operation unavailable }
   /telegram/connection/start:
     post:
       operationId: telegramConnectionStart
@@ -1212,6 +1233,18 @@ components:
       required: [owner_id]
       properties:
         owner_id: { type: [string, 'null'], minLength: 1, maxLength: 255, description: Explicit null is the trusted instance administrator scope. }
+    TelegramEligibilityIn:
+      type: object
+      additionalProperties: false
+      required: [owner_id, url]
+      properties:
+        owner_id: { type: [string, 'null'], minLength: 1, maxLength: 255 }
+        url: { type: string, minLength: 8, maxLength: 4096 }
+    TelegramEligibilityOut:
+      type: object
+      required: [required]
+      properties:
+        required: { type: boolean }
     TelegramStartIn:
       type: object
       additionalProperties: false
