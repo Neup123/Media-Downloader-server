@@ -21,6 +21,7 @@ on:
       - "tests/e2e_browser_engine_settings.py"
       - "tests/test_browser_option_mapping_contract.py"
       - "scripts/engine_candidate_gate.py"
+      - "scripts/start_accepted_engine_compose.sh"
       - "scripts/engine_update_rehearsal.py"
       - "tests/test_engine_update_rehearsal.py"
       - ".github/workflows/pinned-engine-updates.yml"
@@ -124,6 +125,9 @@ jobs:
           # Use the FFmpeg already bundled in the tested production image.
           # No separate Ubuntu apt mirror or unpinned fixture-tool download.
           docker build --tag downloader-server:local .
+          candidate_id=$(docker image inspect --format '{{.Id}}' downloader-server:local)
+          [[ "$candidate_id" =~ ^sha256:[0-9a-f]{64}$ ]]
+          echo "ACCEPTED_CANDIDATE_IMAGE_ID=$candidate_id" >> "$GITHUB_ENV"
           mkdir -p fixture
           docker run --rm --user 0 --volume "$PWD/fixture:/fixtures" \
             --entrypoint ffmpeg downloader-server:local \
@@ -173,7 +177,15 @@ jobs:
           PY
 
       - name: Start disposable Nextcloud and Downloader Server containers
-        run: docker compose --env-file .env.e2e -f compose.yaml -f compose.integration.yaml up -d --build
+        shell: bash
+        run: |
+          set -euo pipefail
+          bogus="sha256:$(printf '0%.0s' {1..64})"
+          if bash scripts/start_accepted_engine_compose.sh downloader-server:local "$bogus"; then
+            echo "Incorrect image identity accepted" >&2
+            exit 1
+          fi
+          bash scripts/start_accepted_engine_compose.sh downloader-server:local "$ACCEPTED_CANDIDATE_IMAGE_ID"
 
       - name: Verify real P0 engine downloads and delivery to Nextcloud
         run: python tests/e2e_live_webdav.py
