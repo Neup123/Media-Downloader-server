@@ -90,3 +90,26 @@ def validate_gallery_identity_settings(settings: dict) -> list[str] | None:
             or set(settings.get("options", {})) - _SAFE_TRANSPORT_OPTIONS):
         raise ValueError("Identity-selected gallery files require the same unauthenticated, unfiltered source as preview")
     return gallery_identities(settings["gallery_item_ids"])
+
+
+def is_mangadex_chapter(url: str) -> bool:
+    """Only the pinned extractor's single public chapter route, never a series."""
+    try:
+        source = urlsplit(url)
+        return (source.scheme == "https"
+                and source.netloc in {"mangadex.org", "www.mangadex.org"}
+                and not source.query and not source.fragment
+                and re.fullmatch(r"/chapter/[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}/?", source.path) is not None)
+    except (ValueError, TypeError):
+        return False
+
+
+def validate_gallery_cbz_settings(url: str, settings: dict) -> bool:
+    """Job-only CBZ capability requires the exact existing identity contract."""
+    if "gallery_pack_cbz" not in settings:
+        return False
+    if settings["gallery_pack_cbz"] is not True or not is_mangadex_chapter(url):
+        raise ValueError("CBZ packing requires a supported single public chapter")
+    if validate_gallery_identity_settings(settings) is None:
+        raise ValueError("CBZ packing requires selected chapter page identities")
+    return True
