@@ -23,7 +23,7 @@ from app.db import Job, initialize_database, make_engine, make_session_factory
 
 ROOT = Path(__file__).resolve().parents[1]
 INTERPRETER = "/opt/pyload/bin/python"
-EXECUTABLE = "/opt/pyload/bin/pyload"
+EXECUTABLE = str(ROOT / "scripts/run_pyload_candidate.py")
 
 
 def listening(port):
@@ -201,7 +201,7 @@ async def smoke():
         key = key_file.read_text()
         key_file.unlink()
         assert key.startswith("pl_")
-        command = [EXECUTABLE, "--userdir", str(profile), "--tempdir", str(temp),
+        command = [INTERPRETER, EXECUTABLE, "--userdir", str(profile), "--tempdir", str(temp),
                    "--storagedir", str(downloads), "--pidfile", ""]
         webdav = os.getenv("PYLOAD_ISOLATED_WEBDAV_SMOKE") == "1"
         if webdav:
@@ -251,6 +251,11 @@ async def smoke():
                 # Upstream pyload.__version__ uses packaging.Version.base_version.
                 # The authenticated HTTP API deliberately omits the pre-release suffix.
                 assert response.json() == "0.5.0", "Unexpected pyLoad server base version"
+                manual_url = "http://127.0.0.1:8000/core-candidate/manual/image"
+                assert (await client.post(manual_url, json={})).status_code in (401, 403)
+                invalid = await client.post(manual_url, json={}, headers={"X-API-Key": key})
+                assert invalid.status_code == 400 and invalid.headers["Cache-Control"] == "no-store"
+                print("ACTUAL_PYLOAD_PRIVATE_MANUAL_LISTENER=PASS", flush=True)
             child = manager.services["pyload"].process
             await asyncio.sleep(1)
             rss = next(line for line in Path(f"/proc/{child.pid}/status").read_text().splitlines()
