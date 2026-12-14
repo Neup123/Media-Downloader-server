@@ -128,6 +128,9 @@ jobs:
         run: |
           set -euo pipefail
           docker build --tag downloader-server:engine-candidate . 2>&1 | tee engine-update-docker.log
+          candidate_id=$(docker image inspect --format '{{.Id}}' downloader-server:engine-candidate)
+          [[ "$candidate_id" =~ ^sha256:[0-9a-f]{64}$ ]]
+          echo "ACCEPTED_CANDIDATE_IMAGE_ID=$candidate_id" >> "$GITHUB_ENV"
 
       - name: Create a deterministic legal media fixture from the candidate image
         if: steps.detect.outputs.changed == 'true'
@@ -181,7 +184,13 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          docker compose --env-file .env.e2e -f compose.yaml -f compose.integration.yaml up -d --build 2>&1 | tee engine-update-compose.log
+          # Exercise the exact image built above; do not rebuild during Compose up.
+          test "$(docker image inspect --format '{{.Id}}' downloader-server:engine-candidate)" = "$ACCEPTED_CANDIDATE_IMAGE_ID"
+          docker tag downloader-server:engine-candidate downloader-server:local
+          docker compose --env-file .env.e2e -f compose.yaml -f compose.integration.yaml up -d --no-build 2>&1 | tee engine-update-compose.log
+          container_id=$(docker compose --env-file .env.e2e -f compose.yaml -f compose.integration.yaml ps -q downloader-server)
+          test -n "$container_id"
+          test "$(docker inspect --format '{{.Image}}' "$container_id")" = "$ACCEPTED_CANDIDATE_IMAGE_ID"
 
       - name: Verify real downloads and delivered SHA-256 hashes in Nextcloud
         if: steps.detect.outputs.changed == 'true'
@@ -215,6 +224,7 @@ jobs:
           # The accepted requirements and Dockerfile must be byte-identical to
           # the candidate commit. Do not allow a red/modified worktree through.
           git diff --quiet HEAD -- requirements.txt Dockerfile
+          git diff --exit-code HEAD --
           git push origin HEAD:"$branch"
           sha=$(git rev-parse HEAD)
           echo "head_sha=$sha" >> "$GITHUB_OUTPUT"
@@ -285,6 +295,8 @@ jobs:
           gh pr checks "$number" --repo "$GITHUB_REPOSITORY" --json name,workflow,state > candidate-pr-checks.json
           python -m scripts.required_pr_checks candidate-pr-checks.json
           test "$(gh pr view "$number" --json headRefOid --jq .headRefOid)" = "$candidate_sha"
+          # Inline acceptance ran on the exact candidate tree, not on a newer main.
+          test "$(git ls-remote origin refs/heads/main | cut -f1)" = "$(git rev-parse "$candidate_sha^")"
           gh pr merge "$number" --squash --delete-branch --match-head-commit "$candidate_sha"
           merged_sha=$(gh pr view "$number" --json mergeCommit --jq '.mergeCommit.oid // ""')
           if [[ ! "$merged_sha" =~ ^[0-9a-f]{40}$ ]]; then
@@ -341,22 +353,36 @@ jobs:
           git fetch --no-tags origin main
           git switch --detach "$merged_sha"
           test "$(git rev-parse HEAD)" = "$merged_sha"
+          candidate_sha="${{ steps.open_pr.outputs.head_sha }}"
+          git diff --exit-code "$candidate_sha" "$merged_sha" --
+          test "$(docker image inspect --format '{{.Id}}' downloader-server:engine-candidate)" = "$ACCEPTED_CANDIDATE_IMAGE_ID"
           IMAGE=ghcr.io/neup123/media-downloader-server
           version=$(printf '%s' "$tag" | sed 's/^v//')
           [[ "$version" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]
-          if docker manifest inspect "$IMAGE:$version" >/dev/null 2>&1; then
+          printf '%s' "$GH_TOKEN" | docker login ghcr.io -u "$GITHUB_ACTOR" --password-stdin
+          if registry_error=$(docker manifest inspect "$IMAGE:$version" 2>&1 >/dev/null); then
             echo "::error::Versioned GHCR image exists; refusing to overwrite it"
             exit 1
           fi
-          docker build --pull \
+          case "$registry_error" in
+            "no such manifest: $IMAGE:$version"|"manifest unknown"|"manifest unknown: manifest unknown") ;;
+            *) echo "::error::Cannot establish registry tag absence; refusing publication"; exit 1 ;;
+          esac
+          # Add release metadata only, without resolving runtime dependencies again.
+          docker build --pull=false --network none \
             --label "org.opencontainers.image.source=https://github.com/$GITHUB_REPOSITORY" \
             --label "org.opencontainers.image.revision=$merged_sha" \
             --label "org.opencontainers.image.version=$version" \
-            -t "$IMAGE:$version" .
-          printf '%s' "$GH_TOKEN" | docker login ghcr.io -u "$GITHUB_ACTOR" --password-stdin
+            -t "$IMAGE:$version" - <<'DOCKERFILE'
+          FROM downloader-server:engine-candidate
+          DOCKERFILE
+          test "$(docker image inspect --format '{{json .RootFS.Layers}}' "$IMAGE:$version")" = "$(docker image inspect --format '{{json .RootFS.Layers}}' "$ACCEPTED_CANDIDATE_IMAGE_ID")"
+          release_id=$(docker image inspect --format '{{.Id}}' "$IMAGE:$version")
+          [[ "$release_id" =~ ^sha256:[0-9a-f]{64}$ ]]
           docker push "$IMAGE:$version"
           docker image rm "$IMAGE:$version"
           docker pull "$IMAGE:$version"
+          test "$(docker image inspect --format '{{.Id}}' "$IMAGE:$version")" = "$release_id"
           test "$(docker image inspect "$IMAGE:$version" --format '{{index .Config.Labels "org.opencontainers.image.revision"}}')" = "$merged_sha"
           test "$(docker image inspect "$IMAGE:$version" --format '{{index .Config.Labels "org.opencontainers.image.version"}}')" = "$version"
           digest_ref=$(docker image inspect "$IMAGE:$version" --format '{{json .RepoDigests}}' | python -c '
@@ -367,10 +393,12 @@ jobs:
           print(matches[0])
           ')
           docker pull "$digest_ref"
+          test "$(docker image inspect --format '{{.Id}}' "$digest_ref")" = "$release_id"
           test "$(docker image inspect "$digest_ref" --format '{{index .Config.Labels "org.opencontainers.image.revision"}}')" = "$merged_sha"
           test "$(git ls-remote origin refs/heads/main | cut -f1)" = "$merged_sha"
           printf 'Pullable GHCR image: %s:%s\n' "$IMAGE" "$version" >> engine-update-release.md
           printf 'Verified OCI image digest: %s\n' "$digest_ref" >> engine-update-release.md
+          printf 'Accepted runtime image ID: %s\nPublished image ID (release metadata only): %s\n' "$ACCEPTED_CANDIDATE_IMAGE_ID" "$release_id" >> engine-update-release.md
           gh release create "$tag" --target "$merged_sha" --title "$tag" --notes-file engine-update-release.md
 
           } 2>&1 | tee engine-update-release-gate.log
