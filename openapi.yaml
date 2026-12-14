@@ -38,6 +38,29 @@ servers:
 security:
   - ApiKeyAuth: []
 paths:
+  /pyload/manual/waiting:
+    post:
+      operationId: pyloadManualWaiting
+      summary: Discover live manual image challenges for one owner
+      description: Trusted server-side gateway only. Disabled outside the isolated candidate runtime. Returns only live job IDs and remaining seconds, never images or answer tokens.
+      tags: [engines]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/PyloadManualOwnerIn' }
+      responses:
+        '200':
+          description: Owner-bound waiting summaries; never cached
+          content:
+            application/json:
+              schema:
+                type: array
+                items: { $ref: '#/components/schemas/PyloadManualWaitingOut' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '404': { description: Candidate unavailable }
+        '422': { description: Invalid request }
+        '503': { description: Challenge operation unavailable }
   /pyload/manual/task:
     post:
       operationId: pyloadManualTask
@@ -1275,6 +1298,19 @@ components:
       in: header
       name: X-API-Key
   schemas:
+    PyloadManualOwnerIn:
+      type: object
+      additionalProperties: false
+      required: [owner_id]
+      properties:
+        owner_id: { type: string, minLength: 1, maxLength: 255 }
+    PyloadManualWaitingOut:
+      type: object
+      additionalProperties: false
+      required: [job_id, seconds_remaining]
+      properties:
+        job_id: { type: string, pattern: '^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$' }
+        seconds_remaining: { type: integer, minimum: 1, maximum: 3600 }
     PyloadManualScopeIn:
       type: object
       additionalProperties: false

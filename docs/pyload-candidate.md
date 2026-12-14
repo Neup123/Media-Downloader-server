@@ -147,8 +147,14 @@ not exposed directly to Nextcloud, and do not implement any solver.
 Core #338 and #340 implement the candidate transport and trusted-server
 HTTP boundary; Nextcloud #357 implements the signed-user forwarding boundary.
 The private daemon routes remain loopback-only. Core exposes
-`POST /api/v1/pyload/manual/task` and `POST /api/v1/pyload/manual/answer`
-only when the existing isolated-worker predicate passes. The trusted server
+`POST /api/v1/pyload/manual/waiting`, `POST /api/v1/pyload/manual/task` and
+`POST /api/v1/pyload/manual/answer` only when the existing isolated-worker
+predicate passes. Waiting discovery accepts only the trusted owner identity
+and returns a live snapshot of owned job IDs and remaining seconds, without
+image data or verification tokens. It uses the same canonical live lease,
+expiry and consumed-response checks as the task route; there is no new
+persistent waiting-state writer. Re-read the task before showing an image or
+forwarding a response, since a lease may expire between requests. The trusted server
 must authenticate with the Core API key and derive `owner_id` from signed
 identity; a browser must never receive the Core key. Nextcloud's
 `/user/api/pyload/manual/{action}` derives the owner server-side. The
