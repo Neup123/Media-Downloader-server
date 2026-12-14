@@ -11,7 +11,7 @@ import time
 from pathlib import Path
 from urllib.parse import urlsplit
 
-from app.cookies import (cookie_source_path, provided_cookie_dir,
+from app.cookies import (cookie_source_path, current_cookie_auth_fingerprint, provided_cookie_dir,
                          provided_cookie_for_url, read_cookie_file,
                          validate_owner_cookie_selection, validate_provided_cookie_export)
 
@@ -69,4 +69,6 @@ def selected_cookie_payload(*, settings, owner_id: str, url: str,
             raise ValueError("Invalid provisioned cookie selection")
     else:
         raise ValueError("Invalid cookie directory")
+    if current_cookie_auth_fingerprint(source) is None:
+        raise ValueError("An encrypted cookie export is required")
     return translate_cookie_export(url, read_cookie_file(source, settings.encryption_key))
