@@ -223,6 +223,16 @@ def candidate_install_pins(root: Path, dockerfile: str) -> dict[str, str]:
         # This is the exact hash-verified wheel/source install pin.
         from scripts.fetch_pyload_candidate import VERSION
         result["pyLoad"] = VERSION
+    ocr_candidate = root / "Dockerfile.ddddocr-candidate"
+    if ocr_candidate.is_file():
+        source = ocr_candidate.read_text(encoding="utf-8")
+        from scripts.lock_ddddocr_candidate import ROOT_VERSION
+        pins = re.findall(r"\bddddocr==([^\s\\]+)", source)
+        if (pins != [ROOT_VERSION]
+                or "COPY scripts/lock_ddddocr_candidate.py ." not in source
+                or "python lock_ddddocr_candidate.py /wheels" not in source):
+            raise ValueError("ddddocr candidate installer changed; review its watch source")
+        result["ddddocr"] = ROOT_VERSION
     if "FROM runtime AS cobalt-runtime" in dockerfile:
         pin = integration_pin("", dockerfile, SOURCES["cobalt"])
         if pin is None:
