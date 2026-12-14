@@ -346,3 +346,15 @@ def test_cobalt_preview_default_off_never_resolves(client, auth_headers, monkeyp
                          json={"url": source, "allow_original_fallback": True})
     assert result.status_code == 422
     assert result.json() == {"detail": "primary", "reason_code": "unsupported_domain"}
+
+
+def test_cobalt_original_settings_distinguishes_cleared_cookie_from_credentials():
+    from app.worker import cobalt_original_settings
+    assert cobalt_original_settings({})
+    assert cobalt_original_settings({"cookies_file": ""})
+    assert cobalt_original_settings({}, {"cookies_file": ""})
+    assert not cobalt_original_settings({"cookies_file": "session.txt"})
+    assert not cobalt_original_settings({}, {"cookies_file": "session.txt"})
+    assert not cobalt_original_settings({}, {"cookies_file": None})
+    assert not cobalt_original_settings({"format": "worst", "cookies_file": ""})
+    assert not cobalt_original_settings({}, {"allow_playlist": True, "cookies_file": ""})
