@@ -170,3 +170,67 @@ def test_manifest_metadata_child_discovery_is_used_by_download(tmp_path, monkeyp
     assert '"followedBy"' in source
     assert '"bittorrent"' in source
     assert '"[METADATA]"' in source
+
+
+def test_remote_torrent_preview_uses_same_bounded_metadata_identity(client, auth_headers, monkeypatch):
+    from app.remote_torrent import metadata_digest
+    raw = b"d4:infod4:name4:test6:lengthi1eee"
+    calls = []
+    async def fetch(url):
+        calls.append(url)
+        return raw
+    class Rpc:
+        def __init__(self, *args):
+            pass
+        async def inspect_torrent(self, *, url=None, torrent_base64=None):
+            assert url is None and base64.b64decode(torrent_base64) == raw
+            return {"file_count": 1, "files": [{"index": 1, "path": "test", "name": "test", "size_bytes": 1}]}
+        async def close(self):
+            pass
+    monkeypatch.setattr("app.remote_torrent.fetch_remote_torrent", fetch)
+    monkeypatch.setattr("app.main.Aria2Rpc", Rpc)
+    source = "https://example.com/archive.torrent"
+    result = client.post("/api/v1/torrent/manifest", headers=auth_headers, json={"url": source})
+    assert result.status_code == 200, result.text
+    assert result.json()["torrent_metadata_sha256"] == metadata_digest(raw)
+    assert calls == [source]
+
+
+def test_remote_torrent_body_status_and_size_bounds():
+    from app.remote_torrent import _read_response, MAX_TORRENT_BYTES
+    async def read(raw):
+        stream = asyncio.StreamReader()
+        stream.feed_data(raw)
+        stream.feed_eof()
+        return await _read_response(stream)
+    data = b"d4:infod4:name4:test6:lengthi1eee"
+    assert asyncio.run(read(data+b"\\n200")) == data
+    for invalid in (data+b"\\n302", data+b"\\n404", b"html"+b"\\n200", b"d"+b"x"*MAX_TORRENT_BYTES+b"e\\n200"):
+        with pytest.raises(ValueError):
+            asyncio.run(read(invalid))
+
+
+def test_changed_remote_metadata_never_queues_payload(tmp_path, monkeypatch):
+    from app.remote_torrent import metadata_digest
+    async def fetch(url):
+        return b"d4:infod4:name4:test6:lengthi1eee"
+    monkeypatch.setattr("app.remote_torrent.fetch_remote_torrent", fetch)
+    async def run():
+        rpc = Aria2Rpc(tmp_path, 16899)
+        async def start():
+            pass
+        async def call(*args):
+            raise AssertionError("changed metadata reached aria2")
+        async def log(*args):
+            pass
+        async def cancelled():
+            return False
+        rpc.start, rpc.call = start, call
+        try:
+            await rpc.download(url="https://example.com/test.torrent", job_id="job", workdir=tmp_path/"job",
+                global_settings={}, overrides={"torrent_metadata_sha256": metadata_digest(b"different")},
+                on_progress=log, on_log=log, is_cancelled=cancelled)
+        finally:
+            await rpc.client.aclose()
+    with pytest.raises(ValueError, match="metadata changed"):
+        asyncio.run(run())

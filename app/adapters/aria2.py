@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import asyncio
+import base64
 import re
 import secrets
 import subprocess
@@ -262,9 +263,27 @@ class Aria2Rpc:
             url.lower().startswith("magnet:?") or
             source.endswith((".torrent", ".metalink", ".meta4"))
         )
-        if source_is_container:
-            options["pause-metadata"] = "true"
-        gid = str(await self.call("aria2.addUri", [[url], options]))
+        # A selected remote torrent is bound to the exact metadata preview.
+        # Fetch via the same bounded DNS-pinned path, never via an unvalidated
+        # remote aria2 metadata GID. Add paused and validate paths before payload.
+        expected = overrides.get("torrent_metadata_sha256")
+        direct_metadata = expected is not None
+        if direct_metadata:
+            from app.remote_torrent import fetch_remote_torrent, metadata_digest, remote_torrent_source, valid_metadata_digest
+            if not remote_torrent_source(url) or not valid_metadata_digest(expected):
+                raise ValueError("Invalid selected torrent metadata digest")
+            raw = await fetch_remote_torrent(url)
+            if metadata_digest(raw) != expected:
+                raise ValueError("Torrent metadata changed; inspect it again")
+            if await is_cancelled():
+                raise asyncio.CancelledError
+            source_is_container = False
+            options["pause"] = "true"
+            gid = str(await self.call("aria2.addTorrent", [base64.b64encode(raw).decode("ascii"), [], options]))
+        else:
+            if source_is_container:
+                options["pause-metadata"] = "true"
+            gid = str(await self.call("aria2.addUri", [[url], options]))
         tracked = {gid}
         active = gid
         followon_deadline: float | None = None
@@ -276,6 +295,31 @@ class Aria2Rpc:
         ]
         try:
             await on_log(f"Queued with aria2 JSON-RPC (GID {gid})")
+            if direct_metadata:
+                deadline = asyncio.get_running_loop().time() + 10
+                while True:
+                    if await is_cancelled():
+                        raise asyncio.CancelledError
+                    metadata = await self.call("aria2.tellStatus", [gid, ["status", "files", "bittorrent"]])
+                    if metadata.get("status") == "error":
+                        raise ValueError("Invalid selected torrent metadata")
+                    if metadata.get("status") == "paused" and metadata.get("bittorrent") and metadata.get("files"):
+                        entries = _manifest_entries(metadata["files"], root)
+                        indices = {row["index"] for row in entries}
+                        if len(indices) != len(entries):
+                            raise ValueError("Duplicate torrent file index")
+                        selection = options.get("select-file")
+                        if selection:
+                            for segment in selection.split(","):
+                                start, _, end = segment.partition("-")
+                                first, last = int(start), int(end or start)
+                                if last - first + 1 > len(indices) or any(i not in indices for i in range(first, last + 1)):
+                                    raise ValueError("Selected torrent file no longer exists")
+                        await self.call("aria2.unpause", [gid])
+                        break
+                    if asyncio.get_running_loop().time() >= deadline:
+                        raise ValueError("Could not validate paused torrent metadata")
+                    await asyncio.sleep(0.25)
             while True:
                 if await is_cancelled():
                     raise asyncio.CancelledError
