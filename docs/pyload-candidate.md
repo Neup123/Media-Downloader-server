@@ -66,10 +66,16 @@ remain closed. No external hoster/account, paid service or production dispatch i
 The same candidate workflow also starts a disposable Nextcloud 35.0.2
 container with no external network, then runs the existing worker smoke
 in its loopback-only network namespace. The actual pyLoad package
-handoff, canonical delivery settings writer, encrypted WebDAV password,
-completion manifest and authenticated Nextcloud streaming readback are
-exercised together. The fixture verifies the delivered size and SHA-256,
-and checks that no local destination was used. Only a fixed loopback DAV
+handoff, canonical per-job encrypted delivery writer, owner-bound service
+lease, completion manifest and authenticated Nextcloud streaming readback
+are exercised together. Only the constructor-only test configuration may
+select the disposable Nextcloud owner; a different owner or nonfixture
+source is rejected before the daemon is acquired. Neither the fixture owner
+nor the test admission flag is read from the deployment environment.
+The ownerless local fixture remains separate. The WebDAV fixture uses the
+disposable user's Files root, not global WebDAV settings, and verifies
+delivered size and SHA-256. It checks that no local destination was used
+and that a different owner cannot look up the live package. Only a fixed loopback DAV
 destination is enabled in this test, after verifying the namespace and
 dropping the candidate's capabilities. The ordinary source restrictions
 and production admission are unchanged. The temporary server and its
