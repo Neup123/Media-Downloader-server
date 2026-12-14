@@ -18,8 +18,9 @@ start = time.monotonic()
 import ddddocr
 from PIL import Image, ImageDraw, ImageFont
 
+EXPECTED_TEXT = "Test123"
 image = Image.new("RGB", (192, 64), "white")
-ImageDraw.Draw(image).text((12, 8), "Test123", font=ImageFont.load_default(size=38), fill="black")
+ImageDraw.Draw(image).text((12, 8), EXPECTED_TEXT, font=ImageFont.load_default(size=38), fill="black")
 with io.BytesIO() as buf:
     image.save(buf, format="PNG")
     fixture = buf.getvalue()
@@ -27,15 +28,16 @@ model = ddddocr.DdddOcr(show_ad=False)
 loaded = time.monotonic()
 result = model.classification(fixture)
 finished = time.monotonic()
-assert isinstance(result, str) and result.strip()
 print(json.dumps({
     "candidate_version": version("ddddocr"),
     "python": __import__("platform").python_version(),
     "model_load_seconds": round(loaded - start, 3),
     "inference_seconds": round(finished - loaded, 3),
     "process_peak_rss_kib": resource.getrusage(resource.RUSAGE_SELF).ru_maxrss,
-    "synthetic_text_exact_match": result == "Test123",
+    "synthetic_text_exact_match": isinstance(result, str) and result == EXPECTED_TEXT,
     "external_challenge_tested": False,
     "production_integration_tested": False,
 }, sort_keys=True), flush=True)
+if not isinstance(result, str) or result != EXPECTED_TEXT:
+    raise SystemExit("Offline OCR did not reproduce the known synthetic text")
 print("DDDDOCR_OFFLINE_MODEL_INFERENCE=PASS", flush=True)
