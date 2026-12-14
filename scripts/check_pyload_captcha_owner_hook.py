@@ -30,12 +30,13 @@ core.captcha_manager = manager
 api = Api(core)
 bindings = CandidateBindings(manager)
 
-def fixture_captcha(package_id, file_id):
+def fixture_captcha(package_id, file_id, label=None):
+    label = label or "core-" + f"{package_id:032x}"
     # Reuse actual BaseCaptcha methods without booting a provider plugin.
     # The only stubbed parts are local plugin logging/check/cleanup and PyFile.
     captcha = object.__new__(BaseCaptcha)
     captcha.pyload = core
-    captcha.pyfile = NS(id=file_id, package=lambda: NS(id=package_id),
+    captcha.pyfile = NS(id=file_id, package=lambda: NS(id=package_id, name=label, folder=label),
                         url="https://example.test/same-source",
                         plugin=NS(__name__="Fixture" + str(file_id),
                                   check_status=lambda: None))
@@ -74,21 +75,45 @@ with tempfile.TemporaryDirectory() as temp:
                 for captcha, package_id, file_id in ((first, 10, 11), (second, 20, 21), (third, 10, 12)):
                     task = captcha.task
                     tid = int(task.id)
-                    assert bindings.owner(task) == (package_id, file_id)
-                    assert bindings.owned_waiting(package_id, file_id, tid) is task
-                    assert bindings.owned_waiting(99, file_id, tid) is None
-                    assert bindings.owned_waiting(package_id, 99, tid) is None
-                    assert bindings.owned_waiting(package_id, file_id, int(unrelated.id)) is None
-                assert bindings.owned_waiting(10, 11, int(second.task.id)) is None
-                assert bindings.owned_waiting(10, 11, int(third.task.id)) is None
-                # Complete only dummy tasks inside this offline fixture using
-                # the existing upstream API. This is not a public answer route.
-                for captcha in (first, second, third):
+                    label = "core-" + f"{package_id:032x}"
+                    assert bindings.owner(task) == (package_id, file_id, label)
+                    assert bindings.owned_waiting(package_id, file_id, label, tid) is task
+                    assert bindings.owned_waiting(99, file_id, label, tid) is None
+                    assert bindings.owned_waiting(package_id, 99, label, tid) is None
+                    assert bindings.owned_waiting(package_id, file_id, "core-" + "0"*32, tid) is None
+                    assert bindings.owned_waiting(package_id, file_id, label, int(unrelated.id)) is None
+                label = "core-" + f"{10:032x}"
+                tid = int(third.task.id)
+                assert bindings.owned_waiting(10, 11, label, int(second.task.id)) is None
+                assert bindings.owned_waiting(10, 11, label, tid) is None
+                assert bindings.manual_image(10, 11, label) is None
+                assert bindings.manual_image(20, 21, "core-" + f"{20:032x}") is None
+                assert bindings.manual_image(10, 12, "core-" + "0"*32) is None
+                view = bindings.manual_image(10, 12, label)
+                assert set(view) == {"task_id", "image_mime", "image_base64", "seconds_remaining"}
+                assert view["task_id"] == tid and view["image_mime"] == "image/png"
+                assert base64.b64decode(view["image_base64"], validate=True) == image
+                assert 0 < view["seconds_remaining"] <= 60
+                assert not bindings.submit_manual_text(10, 11, label, tid, "fixture-answer")
+                assert not bindings.submit_manual_text(10, 12, label, tid, "a\n")
+                assert not bindings.submit_manual_text(10, 12, label, tid, "")
+                assert not bindings.submit_manual_text(10, 12, label, tid, "x"*129)
+                assert not bindings.submit_manual_text(10, 12, label, int(unrelated.id), "fixture-answer")
+                # This is an offline dummy response, not an automated solver.
+                # Two competing submissions must not both mutate the task.
+                with ThreadPoolExecutor(max_workers=2) as answers:
+                    accepted = list(answers.map(lambda _: bindings.submit_manual_text(
+                        10, 12, label, tid, "fixture-answer"), range(2)))
+                assert sorted(accepted) == [False, True]
+                assert bindings.manual_image(10, 12, label) is None
+                assert not bindings.submit_manual_text(10, 12, label, tid, "fixture-answer")
+                # Interactive/invisible tasks stay unsupported in this bridge.
+                for captcha in (first, second):
                     api.set_captcha_result(int(captcha.task.id), "fixture-answer")
                 for job in jobs:
                     assert job.result(timeout=5) == "fixture-answer"
                 for captcha, package_id, file_id in ((first, 10, 11), (second, 20, 21), (third, 10, 12)):
-                    assert bindings.owned_waiting(package_id, file_id, int(captcha.task.id)) is None
+                    assert bindings.owned_waiting(package_id, file_id, "core-" + f"{package_id:032x}", int(captcha.task.id)) is None
             finally:
                 # A failure must not leave the executor waiting for task expiry.
                 for captcha in (first, second, third):
@@ -98,3 +123,4 @@ with tempfile.TemporaryDirectory() as temp:
     assert not manager.tasks
 assert all(getattr(BaseCaptcha, name) is method for name, method in original.items())
 print("ACTUAL_PYLOAD_CAPTCHA_FILE_BINDING=PASS", flush=True)
+print("ACTUAL_PYLOAD_SCOPED_MANUAL_IMAGE_RESPONSE=PASS", flush=True)
