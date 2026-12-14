@@ -17,9 +17,11 @@ PREFIX = "/api/v1/pyload/manual"
 _NO_STORE = {"Cache-Control": "no-store"}
 
 
-class ManualScopeIn(BaseModel):
+JOB_ID_PATTERN = r"^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$"
+
+
+class ManualOwnerIn(BaseModel):
     model_config = ConfigDict(extra="forbid", strict=True, hide_input_in_errors=True)
-    job_id: str = Field(pattern=r"^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$")
     owner_id: str = Field(min_length=1, max_length=255)
 
     @field_validator("owner_id")
@@ -28,6 +30,16 @@ class ManualScopeIn(BaseModel):
         if not value.strip() or not value.isprintable():
             raise ValueError("Invalid owner")
         return value
+
+
+class ManualScopeIn(ManualOwnerIn):
+    job_id: str = Field(pattern=JOB_ID_PATTERN)
+
+
+class ManualWaitingOut(BaseModel):
+    model_config = ConfigDict(extra="forbid", strict=True)
+    job_id: str = Field(pattern=JOB_ID_PATTERN)
+    seconds_remaining: int = Field(ge=1, le=3600)
 
 
 class ManualAnswerIn(ManualScopeIn):
@@ -54,6 +66,15 @@ def pyload_manual_router(settings, manager, authenticate):
 
     router = APIRouter(prefix=PREFIX, tags=["engines"],
                        dependencies=[Depends(authenticate), Depends(require_candidate)])
+
+    @router.post("/waiting", response_model=list[ManualWaitingOut])
+    async def waiting(payload: ManualOwnerIn, response: Response):
+        response.headers.update(_NO_STORE)
+        try:
+            rows = await manager().list_pyload_manual_waiting(payload.owner_id)
+            return [ManualWaitingOut.model_validate(row) for row in rows]
+        except Exception:
+            raise HTTPException(503, "Manual challenge unavailable", headers=_NO_STORE) from None
 
     @router.post("/task", response_model=ManualTaskOut)
     async def task(payload: ManualScopeIn, response: Response):
