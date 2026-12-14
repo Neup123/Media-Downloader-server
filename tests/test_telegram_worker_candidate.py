@@ -156,3 +156,53 @@ def test_internal_worker_reuses_manifest_and_local_delivery(client, settings, au
             assert calls == ([ADMIN] if case == "revoked" else [])
         assert "fixture_admin" not in job.log_text
         assert ADMIN.api_hash not in job.log_text
+
+
+def test_guarded_submission_uses_canonical_job_and_delivery(client, settings, auth_headers, monkeypatch):
+    from uuid import uuid4
+    from sqlalchemy import select
+    from app.engine_registry import ENGINE_NAMES
+
+    factory = client.app.state.session_factory
+    assert "telegram" not in ENGINE_NAMES
+    payload = {"engine": "telegram", "url": URL}
+    save(factory, settings, None, ADMIN)
+    assert client.post("/api/v1/jobs", json=payload).status_code == 401
+    assert client.post("/api/v1/jobs", headers=auth_headers, json=payload).status_code == 422
+    monkeypatch.setattr("app.engine_gate.telegram_candidate_permitted", lambda _: True)
+
+    def post(body):
+        return client.post("/api/v1/jobs", headers=auth_headers, json=body)
+
+    for body in (
+        {**payload, "url": "https://t.me/joinchat/123"},
+        {**payload, "url": "https://t.me.example.org/fixture_channel/123"},
+        {**payload, "overrides": {"filename": "other"}},
+        {**payload, "owner_id": "alice"},
+    ):
+        assert post(body).status_code == 422
+    assert client.post("/api/v1/jobs/batch", headers=auth_headers,
+                       json={"items": [payload]}).status_code == 422
+    owner = {**payload, "owner_id": "alice", "submission_id": str(uuid4()),
+             "delivery": {"mode": "webdav",
+                          "webdav_url": "https://nextcloud.example/remote.php/dav/files/alice",
+                          "username": "alice", "app_password": "synthetic-dav-password",
+                          "folder": "Downloads"}}
+    private = {**owner, "url": PRIVATE}
+    assert post(private).status_code == 422
+    save(factory, settings, "alice", ALICE)
+    wrong = {**private, "delivery": {**owner["delivery"], "username": "bob"}}
+    assert post(wrong).status_code == 422
+    created = post(private)
+    assert created.status_code == 202, created.text
+    result = created.json()
+    assert result["engine"] == "telegram" and result["status"] == "queued"
+    assert result["owner_id"] == "alice" and result["overrides"] == {}
+    assert "synthetic-dav-password" not in created.text and "fixture_alice" not in created.text
+    assert post(private).json()["id"] == result["id"]
+    assert post({**private, "url": URL}).status_code == 409
+    with factory() as session:
+        jobs = session.scalars(select(Job)).all()
+        assert len(jobs) == 1
+        assert jobs[0].delivery_token and "synthetic-dav-password" not in jobs[0].delivery_token
+        assert jobs[0].owner_id == "alice"

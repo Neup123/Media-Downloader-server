@@ -17,9 +17,9 @@ from app.adapters.telegram_candidate import TelegramIdentity, run_telegram_candi
 from app.completion import load_completed_files
 from app.config import Settings
 from app.db import Job, initialize_database, make_engine, make_session_factory
-from app.delivery import encrypt_job_delivery
+from app.main import build_job
 from app.job_states import TERMINAL_STATUSES
-from app.schemas import DeliverySettingsIn
+from app.schemas import JobCreate
 from app.telegram_identity import store_identity, remove_identity
 from app.worker import JobWorker
 from app.telegram_gateway import candidate_runtime_ready
@@ -91,13 +91,16 @@ async def smoke(root):
         try:
             response = await dav.request("MKCOL", BASE + "/" + FOLDER)
             assert response.status_code in (201, 405)
-            delivery = DeliverySettingsIn(mode="webdav", webdav_url=BASE,
-                                          username="admin", app_password=password, folder=FOLDER)
+            delivery = {"mode": "webdav", "webdav_url": BASE,
+                        "username": "admin", "app_password": password, "folder": FOLDER}
+            payload = JobCreate(engine="telegram", url=PRIVATE, owner_id="admin", delivery=delivery)
             with sessions() as session:
                 store_identity(session, None, SHARED, settings.encryption_key)
                 store_identity(session, "admin", PERSONAL, settings.encryption_key)
-                job = Job(engine="telegram", url=PRIVATE, owner_id="admin",
-                          delivery_token=encrypt_job_delivery(delivery, "admin", settings))
+                # Reuse the production job factory; only the runtime predicate
+                # is replaced for the loopback HTTP disposable fixture.
+                with patch("app.engine_gate.telegram_candidate_permitted", return_value=True):
+                    job = build_job(payload, session, settings)
                 session.add(job)
                 session.commit()
                 job_id = job.id
@@ -134,10 +137,12 @@ async def smoke(root):
                     # Removing personal credentials must not permit the shared
                     # administrator's account to access this private post.
                     with sessions() as session:
-                        remove_identity(session, "admin")
-                        denied = Job(engine="telegram", url=PRIVATE, owner_id="admin",
-                                     delivery_token=encrypt_job_delivery(delivery, "admin", settings))
+                        # Queue a valid job, then revoke before the worker
+                        # takes it. Admission and execution both recheck scope.
+                        with patch("app.engine_gate.telegram_candidate_permitted", return_value=True):
+                            denied = build_job(payload, session, settings)
                         session.add(denied)
+                        remove_identity(session, "admin")
                         session.commit()
                         denied_id = denied.id
                     state, records = await submit_and_wait(denied_id)

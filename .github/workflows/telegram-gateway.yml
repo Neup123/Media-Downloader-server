@@ -3,6 +3,11 @@ on:
   pull_request:
     paths:
       - "app/telegram_gateway.py"
+      - "app/main.py"
+      - "app/schemas.py"
+      - "app/worker.py"
+      - "app/telegram_download.py"
+      - "scripts/smoke_telegram_worker_webdav.py"
       - "app/telegram_login_candidate.py"
       - "app/telegram_identity.py"
       - "app/adapters/telegram_candidate.py"

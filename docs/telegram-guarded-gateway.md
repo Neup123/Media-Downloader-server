@@ -79,9 +79,11 @@ unique volume.
 ## Internal download worker candidate
 
 The same explicit guarded-runtime gate also controls the internal
-`telegram` worker dispatch. The public engine registry and job
-submission schema do not admit Telegram; only trusted internal
-candidate jobs may exercise this path. One candidate transfer at a
+`telegram` worker dispatch. The public engine registry, automatic routing, presets and engine rules
+remain unchanged. The trusted Core job submission API accepts one
+explicit `engine: telegram` job only when the guarded-runtime gate
+passes and an eligible connection exists. Batch submissions, presets
+and job overrides are rejected for this candidate. One candidate transfer at a
 time uses the existing scheduler, job transition table, timeout,
 workspace recovery, completion manifest and delivery writer.
 
@@ -101,7 +103,7 @@ flight or rollback of previously completed deliveries.
 Synthetic tests exercise missing/private shared scope, replacement,
 revocation without progress, cancellation, default gate denial,
 manifest creation and verified local delivery. Real provider traffic,
-signed public job admission, owner-specific live WebDAV and native
+signed Nextcloud job admission, owner-specific live WebDAV and native
 settings still require separate acceptance.
 
 
@@ -118,3 +120,23 @@ uses private loopback HTTP; it explicitly verifies that the real
 guarded-runtime gate rejects those configuration exceptions.
 No live Telegram connection, production namespace or externally
 accessible HTTPS delivery endpoint is tested by this acceptance.
+
+
+## Explicit operator job submission
+
+The existing authenticated `POST /api/v1/jobs` accepts a single
+`engine: telegram` candidate request. It uses the same durable job
+factory, idempotency key and encrypted per-owner delivery as other
+engines. The strict Telegram post parser and eligible owner connection
+are checked before creating the job; the worker independently checks
+the current generation again. No raw session or credential is carried
+in the job. Default-disabled requests return 422 and no job is created.
+Only authorized single-post content is supported.
+
+This is a trusted-server candidate route, not a new browser option.
+The normal engine registry, auto detection, preset and rule
+definitions do not advertise Telegram. Batch submission is refused.
+Signed Nextcloud link-first admission and native UI remain separate.
+The owner WebDAV smoke now constructs both test jobs through the same
+job factory; the second is validly queued then revoked before its
+worker dispatch to verify the execution-time check.

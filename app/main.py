@@ -826,6 +826,8 @@ def create_app(settings: Settings | None = None, start_worker: bool = True) -> F
 
     @app.post("/api/v1/jobs/batch", status_code=202, response_model=JobBatchOut, tags=["jobs"])
     def submit_batch(payload: JobBatchCreate, _: bool = Depends(authenticate), session: Session = Depends(db_session)):
+        if any(item.engine == "telegram" for item in payload.items):
+            raise HTTPException(status_code=422, detail="Telegram candidate requires a single explicit submission")
         if any(item.submission_id is not None for item in payload.items):
             raise HTTPException(status_code=422, detail="Idempotency applies to single submissions only")
         jobs = []
@@ -1388,7 +1390,13 @@ def build_job(payload: JobCreate, session: Session, config: Settings) -> Job:
             raise HTTPException(status_code=404, detail="Selected preset was not found")
 
     engine = _resolve_job_engine(payload.url, payload.engine, session, preset)
-    if not engine_permitted(session, engine):
+    if engine == "telegram":
+        from app.engine_gate import telegram_candidate_permitted
+        if payload.engine != "telegram" or not telegram_candidate_permitted(config):
+            raise HTTPException(status_code=422, detail="Selected engine is disabled")
+        if payload.preset_id is not None or payload.overrides:
+            raise HTTPException(status_code=422, detail="Telegram candidate does not accept presets or overrides")
+    elif not engine_permitted(session, engine):
         raise HTTPException(status_code=422, detail="Selected engine is disabled")
     if engine == "streamlink":
         if payload.engine != "streamlink":
@@ -1402,7 +1410,13 @@ def build_job(payload: JobCreate, session: Session, config: Settings) -> Job:
         )
 
     try:
-        url = validate_target_url(payload.url, engine, config.allow_private_targets)
+        url = validate_target_url(payload.url, "generic" if engine == "telegram" else engine, config.allow_private_targets)
+        if engine == "telegram":
+            from app.adapters.telegram_candidate import parse_telegram_post
+            from app.telegram_identity import select_identity_for_url
+            parse_telegram_post(url)
+            if select_identity_for_url(session, payload.owner_id, config.encryption_key, url) is None:
+                raise ValueError("Telegram connection is required")
         if engine == "n-m3u8dl-re" and not is_manifest_url(url):
             raise ValueError("This engine requires a direct .m3u8 or .mpd URL")
         if engine == "bbdown":
@@ -1418,7 +1432,7 @@ def build_job(payload: JobCreate, session: Session, config: Settings) -> Job:
         gallery_ids = raw_overrides.pop("gallery_item_ids") if has_gallery_ids else None
         if has_gallery_items and has_gallery_ids:
             raise ValueError("Choose gallery indexes or file identities, not both")
-        job_overrides = validate_engine_settings(engine, raw_overrides, partial=True, job_overrides=True)
+        job_overrides = {} if engine == "telegram" else validate_engine_settings(engine, raw_overrides, partial=True, job_overrides=True)
         overrides = _merge_settings(preset_settings, job_overrides)
         if has_gallery_items:
             from app.adapters.gallery_dl import _effective_settings
