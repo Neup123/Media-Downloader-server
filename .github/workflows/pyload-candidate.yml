@@ -7,6 +7,8 @@ on:
       - scripts/prepare_disposable_pyload_profile.py
       - scripts/smoke_pyload_candidate.py
       - scripts/check_pyload_captcha_contract.py
+      - scripts/check_pyload_captcha_owner_hook.py
+      - scripts/pyload_captcha_owner_hook.py
       - app/background_services.py
       - app/engine_gate.py
       - app/config.py
@@ -34,6 +36,12 @@ jobs:
           docker run --rm --network none --cap-drop ALL --security-opt no-new-privileges:true \
             --mount "type=bind,src=$PWD/scripts/check_pyload_captcha_contract.py,dst=/tmp/captcha-contract.py,readonly" \
             --entrypoint /opt/pyload/bin/python downloader-pyload-candidate:test /tmp/captcha-contract.py
+
+      - name: Verify exact upstream file ownership at manual task creation
+        run: |
+          docker run --rm --network none --cap-drop ALL --security-opt no-new-privileges:true \
+            --mount "type=bind,src=$PWD/scripts,dst=/fixture,readonly" \
+            --entrypoint /opt/pyload/bin/python downloader-pyload-candidate:test /fixture/check_pyload_captcha_owner_hook.py
 
       - name: Verify actual isolated package creation and file handoff
         run: |
