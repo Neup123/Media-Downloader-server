@@ -97,6 +97,8 @@ _MANGADEX_UUID = r"[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}"
 
 def mangadex_source_id(url: str, *, chapter: bool) -> str | None:
     """Recognize only the pinned extractor's public chapter/title routes."""
+    if not isinstance(url, str):
+        return None
     try:
         source = urlsplit(url)
         if (source.scheme != "https"
