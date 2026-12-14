@@ -13,8 +13,33 @@ def test_exact_listener_patch_and_drift(tmp_path):
     path = tmp_path / "api/src/core/itunnel.js"
     path.parent.mkdir(parents=True)
     path.write_text("    listen({\n        port: 0,\n        host: '127.0.0.1',\n    });\n")
+    fixtures = {
+        "api/src/core/api.js": (
+            "    http.createServer(app).listen({\n"
+            "        if (env.cookiePath) {\n            Cookies.setup(env.cookiePath);\n        }\n\n"
+        ),
+        "api/src/processing/cookie/manager.js": (
+            "        console.error('error:', e);\n    }\n}\n"
+            "    if (!cookie) return;\n\n    const parsed"
+        ),
+        "api/src/processing/services/instagram.js": "    const dispatcher = obj.dispatcher;",
+        "api/src/processing/services/youtube.js": (
+            "                return fetch(request, {\n                    ...init,\n"
+            "                    dispatcher: o.dispatcher\n                });"
+        ),
+    }
+    for relative, content in fixtures.items():
+        target = tmp_path / relative
+        target.parent.mkdir(parents=True, exist_ok=True)
+        target.write_text(content)
     patch(tmp_path)
     assert "port: 9001," in path.read_text()
+    api = (tmp_path / "api/src/core/api.js").read_text()
+    assert api.index("await Cookies.setup") < api.index("http.createServer")
+    assert api.count("Cookies.setup") == 1
+    for provider in ("instagram", "youtube"):
+        assert "Private cookie origin rejected" in (
+            tmp_path / f"api/src/processing/services/{provider}.js").read_text()
     with pytest.raises(ValueError):
         patch(tmp_path)
     path.write_text("        port: 0,\n        host: '0.0.0.0',")

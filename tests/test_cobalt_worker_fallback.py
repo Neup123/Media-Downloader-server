@@ -16,14 +16,14 @@ PRIMARY = "Primary fixture failure"
 
 
 def prepare(settings, *, url=POST, overrides=None, mode="on-demand", guarded=True,
-            globals_=None):
+            globals_=None, owner_id=None):
     settings = replace(settings, cobalt_guarded_runtime=guarded)
     settings.prepare_directories()
     db = make_engine(settings.database_url)
     initialize_database(db)
     sessions = make_session_factory(db)
     with sessions() as session:
-        job = Job(url=url, engine="yt-dlp", overrides=overrides or {})
+        job = Job(url=url, engine="yt-dlp", overrides=overrides or {}, owner_id=owner_id)
         session.add(job)
         session.add(EngineSetting(engine="cobalt", settings={"mode": mode}))
         if globals_ is not None:
@@ -219,5 +219,47 @@ def test_single_post_carousel_commits_all_artifacts(settings, monkeypatch):
         expected = [workdir / "instagram_item_01.jpg", workdir / "instagram_item_02.mp4"]
         assert load_completed_files(workdir) == expected
         assert delivered.await_args.args[0] == expected
+    finally:
+        db.dispose()
+
+
+@pytest.mark.parametrize("source", ["personal", "provided", "wrong-owner", "auth-rejected"])
+def test_scoped_cookies_only_use_exclusive_worker_lease(settings, monkeypatch, source):
+    import hashlib
+    from app.cookies import provided_cookie_dir, store_cookie_file
+    url = "https://www.instagram.com/p/ABC_123/"
+    settings.prepare_directories()
+    content = b"# Netscape HTTP Cookie File\n.instagram.com\tTRUE\t/\tTRUE\t0\tfixture\tdummy\n"
+    overrides = {}
+    if source == "provided":
+        store_cookie_file(provided_cookie_dir(settings.data_dir), "www.instagram.com.txt",
+                          content, settings.encryption_key)
+    else:
+        owner = "bob" if source == "wrong-owner" else "alice"
+        filename = "nc-" + hashlib.sha256(owner.encode()).hexdigest()[:24] + "-instagram.com.txt"
+        store_cookie_file(settings.data_dir / "cookies", filename, content, settings.encryption_key)
+        overrides["cookies_file"] = filename
+    db, sessions, worker, job_id = prepare(settings, url=url, overrides=overrides, owner_id="alice")
+    kind = EngineFailureKind.AUTH_REQUIRED if source == "auth-rejected" else EngineFailureKind.UNSUPPORTED
+    acquire, release, cobalt, delivered = doubles(monkeypatch, worker, kind)
+    key = "00000000-0000-4000-8000-000000000001"
+    private = AsyncMock(return_value=key)
+    monkeypatch.setattr(worker.services, "acquire_cobalt_private", private)
+    try:
+        asyncio.run(worker._execute(job_id))
+        acquire.assert_not_awaited()
+        result = get_job(sessions, job_id)
+        if source in {"personal", "provided"}:
+            private.assert_awaited_once_with(job_id, "alice", url, {"instagram": ["fixture=dummy"]})
+            release.assert_awaited_once_with("cobalt", job_id, private_key=key)
+            cobalt.assert_awaited_once()
+            assert result["status"] == "completed", result["error"]
+            assert result["output_engine"] == "cobalt"
+        else:
+            private.assert_not_awaited()
+            cobalt.assert_not_awaited()
+            delivered.assert_not_awaited()
+            assert result["status"] == "failed"
+        assert "fixture=dummy" not in result["log_text"]
     finally:
         db.dispose()

@@ -16,6 +16,7 @@ from pathlib import Path
 import httpx
 
 from app.background_services import BackgroundServices
+from app.adapters.cobalt_cookies import translate_cookie_export
 from app.config import Settings
 from app.db import Job, initialize_database, make_engine, make_session_factory
 
@@ -145,6 +146,50 @@ async def smoke():
             await wait_ports(False)
             assert not new_key_path.exists() and manager.services["cobalt"].cobalt_key is None
             print("ACTUAL_ON_DEMAND_SHARED_AND_REAPED=PASS", flush=True)
+
+            # A real native private process consumes only synthetic data.
+            # Network-none ensures no provider or account is ever contacted.
+            url = "https://www.instagram.com/p/ABC_123/"
+            with sessions() as session:
+                for job_id, owner in zip(ids, ("alice", "bob")):
+                    job = session.get(Job, job_id)
+                    job.url, job.owner_id = url, owner
+                session.commit()
+            fixture = b"# Netscape HTTP Cookie File\n.instagram.com\tTRUE\t/\tTRUE\t0\tfixture\tsynthetic\n"
+            payload = translate_cookie_export(url, fixture)
+            private_key = await manager.acquire_cobalt_private(ids[0], "alice", url, payload)
+            service = manager.services["cobalt"]
+            private_process = service.process
+            private_dir = Path(service.cobalt_private.directory.name)
+            cookie_file = private_dir / "cookies.json"
+            assert cookie_file.stat().st_mode & 0o777 == 0o600
+            assert json.loads(cookie_file.read_text()) == payload
+            environment = Path(f"/proc/{private_process.pid}/environ").read_bytes().split(b"\0")
+            assert b"COOKIE_PATH=" + str(cookie_file).encode() in environment
+            assert service.users == {ids[0]}
+            try:
+                manager.cobalt_authorization(ids[1])
+            except RuntimeError:
+                pass
+            else:
+                raise AssertionError("Another job obtained a private API key")
+            waiting = asyncio.create_task(manager.acquire("cobalt", ids[1]))
+            await asyncio.sleep(.3)
+            assert not waiting.done() and service.process is private_process
+            await manager.release("cobalt", ids[0], private_key=private_key)
+            assert private_process.returncode is not None and not private_dir.exists()
+            await asyncio.wait_for(waiting, 45)
+            assert service.cobalt_private is None and service.process is not private_process
+            assert manager.cobalt_authorization(ids[1]) != private_key
+            environment = Path(f"/proc/{service.process.pid}/environ").read_bytes().split(b"\0")
+            assert not any(item.startswith(b"COOKIE_PATH=") for item in environment)
+            async with httpx.AsyncClient(timeout=5, trust_env=False) as client:
+                denied = await client.post("http://127.0.0.1:9000/", json={}, headers={
+                    "Accept": "application/json", "Authorization": "Api-Key " + private_key,
+                })
+                assert denied.json()["error"]["code"] == "error.api.auth.key.not_found"
+            await manager.release("cobalt", ids[1])
+            print("ACTUAL_PRIVATE_COOKIE_GENERATION_ISOLATED=PASS", flush=True)
             mode = await manager.save_mode("cobalt", {"mode": "off"})
             assert mode["state"] == "stopped"
             await wait_ports(False)

@@ -26,6 +26,7 @@ from sqlalchemy.exc import IntegrityError, SQLAlchemyError
 from sqlalchemy.orm import Session
 
 from app.adapters.aria2 import Aria2Rpc
+from app.adapters.cobalt_cookies import selected_cookie_payload
 from app.adapters.streamlink import live_page_provider, recording_offer
 from app.adapters.raw_manifest import is_manifest_url, effective_settings as manifest_settings
 from app.adapters.process_env import downloader_environment
@@ -241,40 +242,46 @@ def create_app(settings: Settings | None = None, start_worker: bool = True) -> F
                         source = provided_cookie_for_url(config.data_dir, url)
                 except (ValueError, OSError):
                     raise PreviewError("Media preview could not be checked") from None
-                if source is None:
-                    try:
+                try:
+                    if source is None:
                         result = await inspect_ytdlp(url, max_entries=payload.max_entries, offset=payload.offset)
-                    except PreviewError as primary:
-                        # Old clients keep the exact existing failure contract.
-                        # Never interpret auth, network or ambiguous errors as
-                        # permission to attempt another unauthenticated engine.
-                        saved = session.get(EngineSetting, "yt-dlp")
-                        if (not payload.allow_original_fallback or payload.offset != 0
-                                or payload.cookies_file is not None
-                                or primary.reason_code not in {"unsupported_domain", "not_media"}
-                                or not cobalt_original_settings(saved.settings if saved else {})):
-                            raise
-                        try:
+                    else:
+                        result = await preview_with_cookie(url, source, payload.cookies_file, session,
+                                                           max_entries=payload.max_entries, offset=payload.offset)
+                except PreviewError as primary:
+                    # No fallback after an explicit authentication/access,
+                    # network, or ambiguous failure. Old clients retain their
+                    # existing failure contract.
+                    saved = session.get(EngineSetting, "yt-dlp")
+                    if (not payload.allow_original_fallback or payload.offset != 0
+                            or primary.reason_code not in {"unsupported_domain", "not_media"}
+                            or not cobalt_original_settings(saved.settings if saved else {})):
+                        raise
+                    try:
+                        if source is None:
                             kinds = await service_manager().inspect_cobalt(url)
-                        except (EngineFailure, RuntimeError, TimeoutError, ValueError, OSError):
-                            raise primary from None
-                        if not 1 <= len(kinds) <= 20:
-                            raise primary
-                        # Do not advertise a playable format, actual filename,
-                        # collection selection or successful media transfer.
-                        return {
-                            "title": "Original attachment", "id": "", "extractor": "cobalt",
-                            "kind": "original", "entry_count": 0, "entries": [],
-                            "formats": [], "subtitle_languages": [],
-                            "thumbnail": None, "duration": None, "timestamp": None,
-                            "release_timestamp": None, "upload_date": None, "live_status": None,
-                            "is_live": None, "offset": 0, "max_entries": payload.max_entries,
-                            "ordering": "source", "has_more": False, "next_offset": None,
-                            "original_item_count": len(kinds),
-                        }
-                else:
-                    result = await preview_with_cookie(url, source, payload.cookies_file, session,
-                                                       max_entries=payload.max_entries, offset=payload.offset)
+                        else:
+                            credential = selected_cookie_payload(
+                                settings=config, owner_id=payload.owner_id, url=url,
+                                directory=source.parent, filename=source.name,
+                            )
+                            kinds = await service_manager().inspect_cobalt(url, cookie_payload=credential)
+                    except (EngineFailure, RuntimeError, TimeoutError, ValueError, OSError):
+                        raise primary from None
+                    if not 1 <= len(kinds) <= 20:
+                        raise primary
+                    # No playable format, actual filename, collection selection,
+                    # authentication detail or successful media transfer implied.
+                    return {
+                        "title": "Original attachment", "id": "", "extractor": "cobalt",
+                        "kind": "original", "entry_count": 0, "entries": [],
+                        "formats": [], "subtitle_languages": [],
+                        "thumbnail": None, "duration": None, "timestamp": None,
+                        "release_timestamp": None, "upload_date": None, "live_status": None,
+                        "is_live": None, "offset": 0, "max_entries": payload.max_entries,
+                        "ordering": "source", "has_more": False, "next_offset": None,
+                        "original_item_count": len(kinds),
+                    }
             if payload.engine != "yt-dlp" or not engine_permitted(session, "bbdown"):
                 result.pop("bbdown_engine", None)
             if (payload.engine == "yt-dlp" and payload.offset == 0
