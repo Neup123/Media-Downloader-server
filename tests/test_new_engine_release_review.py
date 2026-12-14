@@ -202,3 +202,26 @@ def test_candidate_watch_refuses_installer_drift(tmp_path):
     (tmp_path / "Dockerfile.pyload-candidate").write_text("RUN pip install pyload-ng\n")
     with pytest.raises(ValueError, match="installer changed"):
         candidate_install_pins(tmp_path, "")
+
+
+def test_ocr_candidate_watch_uses_hash_verified_install_pin(tmp_path):
+    from scripts.lock_ddddocr_candidate import ROOT_VERSION
+    from scripts.new_engine_release_review import candidate_install_pins
+    candidate = tmp_path / "Dockerfile.ddddocr-candidate"
+    candidate.write_text(
+        "COPY scripts/lock_ddddocr_candidate.py .\n"
+        f"RUN pip download ddddocr=={ROOT_VERSION} && "
+        "python lock_ddddocr_candidate.py /wheels\n"
+    )
+    pins = candidate_install_pins(tmp_path, "")
+    assert pins == {"ddddocr": ROOT_VERSION}
+    row = check_engine("ddddocr", "", "", lambda _: release("99.0"),
+                       candidate_pin=pins["ddddocr"])
+    assert row["integration_scope"] == "candidate_only"
+    assert row["current"] == ROOT_VERSION and row["review_required"]
+    row = check_engine("ddddocr", "ddddocr==2.0", "", lambda _: release("99.0"),
+                       candidate_pin=pins["ddddocr"])
+    assert row["current"] == "2.0" and row["integration_scope"] == "production"
+    candidate.write_text(candidate.read_text().replace(ROOT_VERSION, "0.0"))
+    with pytest.raises(ValueError, match="installer changed"):
+        candidate_install_pins(tmp_path, "")
