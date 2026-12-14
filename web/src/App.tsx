@@ -235,6 +235,7 @@ export default function App() {
   const [url, setUrl] = useState('');
   const [deliverySubfolder, setDeliverySubfolder] = useState('');
   const [mediaPreview, setMediaPreview] = useState<MediaPreview | null>(null);
+  const previewAbort = useRef<AbortController | null>(null);
   const [selectedPlaylistEntries, setSelectedPlaylistEntries] = useState<number[]>([]);
   const [jobs, setJobs] = useState<Job[]>([]);
   const [libraryQuery, setLibraryQuery] = useState('');
@@ -601,6 +602,21 @@ export default function App() {
     return () => controller.abort();
   }, [apiKey, selected]);
 
+  // Negotiate only a capability the current submission can actually use.
+  // Core independently checks its saved settings, lease and worker admission.
+  const allowOriginalFallback = Boolean(engineLoaded['yt-dlp']) && engine === 'yt-dlp'
+    && linkMode === 'one' && !selectedPresetId
+    && [yt, ytOverride].every(settings => Object.entries(settings).every(([key, value]) =>
+      key === 'cookies_file' ? value === '' :
+        Object.hasOwn(ytDefaults, key) && JSON.stringify(value) === JSON.stringify(ytDefaults[key as keyof YtSettings])));
+  const visiblePreview = mediaPreview?.kind === 'original' && !allowOriginalFallback ? null : mediaPreview;
+
+  useEffect(() => {
+    setMediaPreview(null);
+    setSelectedPlaylistEntries([]);
+    return () => previewAbort.current?.abort();
+  }, [url, engine, linkMode, selectedPresetId, apiKey]);
+
   function currentOverrides(): object {
     if (engine === 'yt-dlp') return ytOverride;
     if (engine === 'aria2c') return ariaOverride;
@@ -619,11 +635,23 @@ export default function App() {
     if (!url.trim()) return;
     setBusy(true);
     setMediaPreview(null);
+    previewAbort.current?.abort();
+    const controller = new AbortController();
+    previewAbort.current = controller;
     try {
       const result = await request(API + '/preview', {
-        method: 'POST',
-        body: JSON.stringify({ url, max_entries: 50 }),
+        method: 'POST', signal: controller.signal,
+        body: JSON.stringify({ url, max_entries: 50,
+          ...(allowOriginalFallback ? {allow_original_fallback: true} : {}),
+        }),
       }) as MediaPreview;
+      if (controller.signal.aborted) return;
+      if (result.kind === 'original' && (!allowOriginalFallback
+        || !Number.isInteger(result.original_item_count)
+        || (result.original_item_count ?? 0) < 1 || (result.original_item_count ?? 0) > 20
+        || result.entries.length || result.formats.length)) {
+        throw new Error('Invalid original attachment preview');
+      }
       setMediaPreview(result);
       if (result.kind === 'playlist') {
         const entries = result.entries.map(entry => entry.index);
@@ -632,11 +660,15 @@ export default function App() {
           ...value, allow_playlist: true, playlist_items: entries.join(','),
         }));
       }
-      setMessage('Media information loaded. Review formats or playlist selections before downloading.');
+      setMessage(result.kind === 'original' ? '' : 'Media information loaded. Review formats or playlist selections before downloading.');
     } catch (error) {
-      setMessage(error instanceof Error ? error.message : 'Media inspection failed');
+      if (!controller.signal.aborted)
+        setMessage(error instanceof Error ? error.message : 'Media inspection failed');
     } finally {
-      setBusy(false);
+      if (previewAbort.current === controller) {
+        previewAbort.current = null;
+        setBusy(false);
+      }
     }
   }
 
@@ -1287,15 +1319,17 @@ export default function App() {
             <div className="checks"><label className="check"><input type="checkbox" checked={ytOverride.allow_playlist} onChange={event => setYtOverride(value => ({ ...value, allow_playlist: event.target.checked, playlist_items: event.target.checked ? value.playlist_items : '' }))} /> Allow playlist downloads</label></div>
             {ytOverride.allow_playlist && <label>Playlist entries (e.g. 1,3,5-7)<input value={ytOverride.playlist_items} onChange={event => setYtOverride(value => ({ ...value, playlist_items: event.target.value }))} placeholder="Leave empty for entire playlist" /></label>}
             <button type="button" className="secondary" disabled={busy || !url.trim()} onClick={() => void inspectUrl()}>Inspect media formats / playlist</button>
-            {mediaPreview && <div className="options-block">
-              <div className="field-title">{mediaPreview.title}</div>
-              {mediaPreview.kind === 'video'
+            {visiblePreview && <div className="options-block">
+              <div className="field-title">{visiblePreview.kind === 'original' ? t('Original attachments') : visiblePreview.title}</div>
+              {visiblePreview.kind === 'original'
+                ? <p className="muted" role="status">{t('Original items: {count}. All will be downloaded; type and size are checked when the download starts.').replace('{count}', String(visiblePreview.original_item_count))}</p>
+                : visiblePreview.kind === 'video'
                 ? <label>Available formats<select value={ytOverride.format} onChange={event => setYtOverride(value => ({ ...value, format: event.target.value }))}>
                     <option value={ytOverride.format}>Current: {ytOverride.format}</option>
-                    {mediaPreview.formats.map(format => <option key={format.format_id} value={format.format_id}>{format.format_id} · {format.ext} · {format.resolution}</option>)}
+                    {visiblePreview.formats.map(format => <option key={format.format_id} value={format.format_id}>{format.format_id} · {format.ext} · {format.resolution}</option>)}
                   </select></label>
-                : <div><p className="muted" role="status" aria-live="polite">{previewSelectionSummary(mediaPreview.entries, selectedPlaylistEntries)}</p>
-                    <div className="preview-list">{mediaPreview.entries.map(entry =>
+                : <div><p className="muted" role="status" aria-live="polite">{previewSelectionSummary(visiblePreview.entries, selectedPlaylistEntries)}</p>
+                    <div className="preview-list">{visiblePreview.entries.map(entry =>
                       <label className="check" key={entry.index}><input type="checkbox" checked={selectedPlaylistEntries.includes(entry.index)} onChange={event => togglePreviewEntry(entry.index, event.target.checked)} /> {entry.index}. {entry.title}</label>
                     )}</div>
                   </div>}

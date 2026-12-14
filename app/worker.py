@@ -44,7 +44,12 @@ LOGGER = logging.getLogger(__name__)
 def cobalt_original_settings(settings: dict, overrides: dict | None = None) -> bool:
     """Shared preview/download contract: only unmodified, cookie-free defaults."""
     defaults = ENGINE_DEFAULTS["yt-dlp"]
-    return {**defaults, **settings, **(overrides or {})} == defaults
+    effective = {**defaults, **settings, **(overrides or {})}
+    # The existing standalone cookie selector sends an empty string when
+    # cleared. That is explicitly no credential, not an engine customization.
+    if effective.get("cookies_file") == "":
+        effective.pop("cookies_file")
+    return effective == defaults
 
 
 def delivery_completion_status(delivered: list[dict[str, Any]]) -> JobStatus:
