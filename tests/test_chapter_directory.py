@@ -55,6 +55,7 @@ def test_bad_chapter_metadata_rejected(change):
     "https://mangadex.org/chapter/" + IDS[0] + "?token=hidden",
     "https://user@mangadex.org/chapter/" + IDS[0],
     "http://mangadex.org/chapter/" + IDS[0],
+    123, [], None,
 ])
 def test_noncanonical_chapter_reference_is_never_forwarded(url):
     row = record(1)
