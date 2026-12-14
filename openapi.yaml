@@ -38,6 +38,69 @@ servers:
 security:
   - ApiKeyAuth: []
 paths:
+  /verification/connection/status:
+    post:
+      operationId: verificationConnectionStatus
+      summary: Read own optional verification credential presence
+      description: Trusted server-only isolated candidate. Owner is derived from signed identity, null is administrator scope. No provider request, payment, key validation, shared configuration disclosure or key readback.
+      tags: [engines]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/VerificationScopeIn' }
+      responses:
+        '200':
+          description: Own credential presence only, never cached
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/VerificationConnectionOut' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '404': { description: Candidate unavailable }
+        '422': { description: Invalid configuration }
+        '503': { description: Configuration operation unavailable }
+  /verification/connection/store:
+    post:
+      operationId: verificationConnectionStore
+      summary: Store optional verification credential without contacting a provider
+      description: Trusted server-only isolated candidate. Owner is derived from signed identity, null is administrator scope. No provider request, payment, key validation, shared configuration disclosure or key readback.
+      tags: [engines]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/VerificationStoreIn' }
+      responses:
+        '200':
+          description: Own credential presence only, never cached
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/VerificationConnectionOut' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '404': { description: Candidate unavailable }
+        '422': { description: Invalid configuration }
+        '503': { description: Configuration operation unavailable }
+  /verification/connection/disconnect:
+    post:
+      operationId: verificationConnectionDisconnect
+      summary: Remove own optional verification credential
+      description: Trusted server-only isolated candidate. Owner is derived from signed identity, null is administrator scope. No provider request, payment, key validation, shared configuration disclosure or key readback.
+      tags: [engines]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/VerificationScopeIn' }
+      responses:
+        '200':
+          description: Own credential presence only, never cached
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/VerificationConnectionOut' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '404': { description: Candidate unavailable }
+        '422': { description: Invalid configuration }
+        '503': { description: Configuration operation unavailable }
   /pyload/manual/waiting:
     post:
       operationId: pyloadManualWaiting
@@ -1298,6 +1361,25 @@ components:
       in: header
       name: X-API-Key
   schemas:
+    VerificationScopeIn:
+      type: object
+      additionalProperties: false
+      required: [owner_id]
+      properties:
+        owner_id: { type: [string, 'null'], minLength: 1, maxLength: 255 }
+    VerificationStoreIn:
+      type: object
+      additionalProperties: false
+      required: [owner_id, api_key]
+      properties:
+        owner_id: { type: [string, 'null'], minLength: 1, maxLength: 255 }
+        api_key: { type: string, format: password, minLength: 8, maxLength: 256, writeOnly: true }
+    VerificationConnectionOut:
+      type: object
+      additionalProperties: false
+      required: [configured]
+      properties:
+        configured: { type: boolean }
     PyloadManualOwnerIn:
       type: object
       additionalProperties: false
