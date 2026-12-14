@@ -30,6 +30,8 @@ class Settings:
     cobalt_api_url: str = "http://127.0.0.1:9000"
     # Test-only: never loaded from environment or exposed through the API.
     pyload_isolated_candidate_worker: bool = False
+    # Only the disposable harness may opt in one fixture owner; never loaded from env.
+    pyload_isolated_fixture_owner: str | None = None
     pyload_api_url: str = "http://127.0.0.1:8000"
     pyload_api_key: str | None = None
     pyload_shared_root: Path | None = None
