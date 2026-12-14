@@ -16,7 +16,7 @@ from app.adapters.telegram_candidate import (
     TelegramIdentity, _client_from_session, _make_client, validate_api_credentials,
     revoke_telegram_identity,
 )
-from app.telegram_identity import _scope, has_own_identity, remove_identity, select_own_identity, store_identity
+from app.telegram_identity import _scope, has_own_identity, remove_identity, select_own_identity, select_identity_for_url, store_identity
 
 
 LOGGER = logging.getLogger(__name__)
@@ -243,6 +243,19 @@ class TelegramLoginCoordinator:
             with self._session_factory() as session:
                 configured = has_own_identity(session, owner_id)
             return {"configured": configured, "pending": pending.phase if pending else None}
+
+    async def eligibility(self, owner_id, url):
+        """Read only: same selection as job admission; never contact Telegram."""
+        from app.adapters.telegram_candidate import parse_telegram_post
+        parse_telegram_post(url)
+        with self._session_factory() as session:
+            try:
+                eligible = select_identity_for_url(session, owner_id, self._key, url) is not None
+            except ValueError:
+                # A corrupt selected generation is not usable. Never reveal
+                # whether an unavailable generation was personal or shared.
+                eligible = False
+        return {"required": not eligible}
 
     async def disconnect(self, owner_id):
         """Commit exact-scope removal, then attempt logout of that session alone."""
