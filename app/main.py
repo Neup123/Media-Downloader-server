@@ -227,7 +227,11 @@ def create_app(settings: Settings | None = None, start_worker: bool = True) -> F
             if not allow_private:
                 await asyncio.to_thread(preflight_source_dns, url)
             if payload.engine == "gallery-dl":
-                result = await inspect_gallery_dl(url, max_entries=payload.max_entries, offset=payload.offset)
+                if payload.allow_chapter_listing:
+                    result = await inspect_gallery_dl(url, max_entries=payload.max_entries, offset=payload.offset,
+                                                      allow_chapter_listing=True)
+                else:
+                    result = await inspect_gallery_dl(url, max_entries=payload.max_entries, offset=payload.offset)
             else:
                 source = None
                 try:
