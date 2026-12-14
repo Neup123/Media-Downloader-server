@@ -338,3 +338,139 @@ def test_native_cobalt_requires_explicit_guarded_candidate(client, settings, cha
         finally:
             await manager.close()
     asyncio.run(run())
+
+
+def inspection_fixture(manager, monkeypatch):
+    # The existing real-loopback child is only a lifecycle fixture. No
+    # provider call or production capability is enabled by these tests.
+    from uuid import uuid4
+    monkeypatch.setattr(manager, "cobalt_candidate_allowed", lambda: True)
+    start = manager._start
+
+    async def start_fixture(name):
+        await start(name)
+        service = manager.services[name]
+        if not service.cobalt_key:
+            service.cobalt_key = str(uuid4())
+
+    monkeypatch.setattr(manager, "_start", start_fixture)
+
+
+def test_inspection_is_not_reconciled_as_a_missing_job_and_shares_idle_grace(client, settings, monkeypatch):
+    async def run():
+        manager, ids = setup_service(client, settings, grace=.04)
+        inspection_fixture(manager, monkeypatch)
+        entered, finish = asyncio.Event(), asyncio.Event()
+
+        async def probe(**kwargs):
+            entered.set()
+            await finish.wait()
+            return ("photo", "video")
+
+        monkeypatch.setattr("app.adapters.cobalt_tunnel.inspect_cobalt_post", probe)
+        source = "https://www.instagram.com/p/ABC_123/"
+        try:
+            await manager.acquire("cobalt", ids[0])
+            service = manager.services["cobalt"]
+            child = service.process
+            task = asyncio.create_task(manager.inspect_cobalt(source))
+            await asyncio.wait_for(entered.wait(), 3)
+            assert service.has_leases and service.inspection is not None
+            assert service.users == {ids[0]}
+            with pytest.raises(RuntimeError, match="inspection unavailable"):
+                await manager.inspect_cobalt(source)
+            await manager.reconcile()
+            await manager.release("cobalt", ids[0])
+            await asyncio.sleep(.1)
+            assert child.returncode is None and not service.users
+            assert service.inspection is not None
+            finish.set()
+            assert await task == ("photo", "video")
+            assert service.inspection is None
+            await asyncio.sleep(.15)
+            assert child.returncode is not None
+            assert service.state == ServiceState.STOPPED
+        finally:
+            finish.set()
+            await manager.close()
+    asyncio.run(run())
+
+
+def test_off_revokes_inspection_before_result_and_releases_process(client, settings, monkeypatch):
+    async def run():
+        manager, _ = setup_service(client, settings)
+        inspection_fixture(manager, monkeypatch)
+        entered, finish = asyncio.Event(), asyncio.Event()
+
+        async def probe(**kwargs):
+            entered.set()
+            await finish.wait()
+            return (None,)
+
+        monkeypatch.setattr("app.adapters.cobalt_tunnel.inspect_cobalt_post", probe)
+        source = "https://www.instagram.com/p/ABC_123/"
+        try:
+            task = asyncio.create_task(manager.inspect_cobalt(source))
+            await asyncio.wait_for(entered.wait(), 3)
+            service = manager.services["cobalt"]
+            child = service.process
+            await manager.save_mode("cobalt", {"mode": "off"})
+            assert service.inspection is None and child.returncode is not None
+            finish.set()
+            with pytest.raises(RuntimeError, match="inspection revoked"):
+                await task
+            with pytest.raises(RuntimeError, match="inspection unavailable"):
+                await manager.inspect_cobalt(source)
+            assert service.process is None
+        finally:
+            finish.set()
+            await manager.close()
+    asyncio.run(run())
+
+
+def test_cancelled_inspection_releases_lease_without_job_writes(client, settings, monkeypatch):
+    async def run():
+        manager, ids = setup_service(client, settings, grace=.02)
+        inspection_fixture(manager, monkeypatch)
+        entered = asyncio.Event()
+
+        async def probe(**kwargs):
+            entered.set()
+            await asyncio.Future()
+
+        monkeypatch.setattr("app.adapters.cobalt_tunnel.inspect_cobalt_post", probe)
+        try:
+            task = asyncio.create_task(manager.inspect_cobalt("https://www.instagram.com/p/ABC_123/"))
+            await asyncio.wait_for(entered.wait(), 3)
+            service = manager.services["cobalt"]
+            child = service.process
+            task.cancel()
+            with pytest.raises(asyncio.CancelledError):
+                await task
+            assert service.inspection is None and not service.users
+            await asyncio.sleep(.15)
+            assert child.returncode is not None
+            with manager.sessions() as session:
+                for job_id in ids:
+                    job = session.get(Job, job_id)
+                    assert "phase" not in job.progress
+                    assert not job.log_text
+        finally:
+            await manager.close()
+    asyncio.run(run())
+
+
+def test_inspection_rejects_disabled_or_non_post_before_start(client, settings, monkeypatch):
+    async def run():
+        manager, _ = setup_service(client, settings, mode="off")
+        inspection_fixture(manager, monkeypatch)
+        try:
+            for source in ("https://www.instagram.com/p/ABC_123/",
+                           "https://www.youtube.com/playlist?list=PL123"):
+                with pytest.raises(RuntimeError, match="inspection unavailable"):
+                    await manager.inspect_cobalt(source)
+            assert manager.services["cobalt"].process is None
+            assert manager.services["cobalt"].inspection is None
+        finally:
+            await manager.close()
+    asyncio.run(run())
