@@ -209,10 +209,24 @@ class JobWorker:
             self._active_jobs.pop(job_id, None)
             self._active_engines.pop(job_id, None)
 
+    def _available_slots(self) -> int:
+        # Keep the pyLoad lease and per-engine cap while an owned challenge is
+        # waiting. Other engines can progress; a resumed pyLoad can temporarily
+        # exceed the global transfer cap by one, but no new work is admitted then.
+        candidates = [job_id for job_id, task in self._active_jobs.items()
+                      if task in self._active and self._active_engines.get(job_id) == "pyload"]
+        waiting = 0
+        if candidates:
+            with self.session_factory() as session:
+                waiting = len(session.scalars(select(Job.id).where(
+                    Job.id.in_(candidates), Job.engine == "pyload",
+                    Job.status == JobStatus.CAPTCHA_WAITING)).all())
+        return max(0, self.settings.max_concurrent_downloads - len(self._active) + waiting)
+
     async def _run_loop(self) -> None:
         while not self._stopping:
             try:
-                slots = max(0, self.settings.max_concurrent_downloads - len(self._active))
+                slots = self._available_slots()
                 if slots:
                     active_counts: dict[str, int] = {}
                     for engine_name in self._active_engines.values():
@@ -624,11 +638,14 @@ class JobWorker:
                         key = self.services.pyload_candidate_authorization(job_id)
                         async def bind_package(identity):
                             await self.services.bind_pyload_package(job_id, identity)
+                        async def manual_wait(was_waiting):
+                            return await self.services.pyload_wait_deadline(job_id, owner_id, was_waiting=was_waiting)
                         files = await run_pyload_candidate(
                             url=url, api_url=self.settings.pyload_api_url, api_key=key,
                             shared_root=self.settings.pyload_shared_root, workdir=workdir,
                             on_progress=on_progress, on_log=on_log, is_cancelled=is_cancelled,
                             on_owned_package=bind_package,
+                            on_manual_wait=manual_wait if owner_id else None,
                         )
                     finally:
                         await self.services.release("pyload", job_id)

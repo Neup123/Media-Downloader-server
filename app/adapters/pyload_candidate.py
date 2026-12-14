@@ -307,8 +307,9 @@ def _remove_completed_source(shared_root, label, name, identity):
 
 async def run_pyload_candidate(*, url: str, api_url: str, api_key: str, shared_root: Path,
                                workdir: Path, on_progress, on_log, is_cancelled,
-                               poll_interval=2.0, transport=None, on_owned_package=None) -> list[Path]:
-    """One file, one owned package, one cleanup; no captcha/account actions.
+                               poll_interval=2.0, transport=None, on_owned_package=None,
+                               on_manual_wait=None) -> list[Path]:
+    """One owned package and cleanup; optional read-only manual wait observation.
 
     Only used by disposable candidate validation. A deployment egress policy,
     owner provisioning and admission are separate promotion requirements.
@@ -333,6 +334,7 @@ async def run_pyload_candidate(*, url: str, api_url: str, api_key: str, shared_r
     owned = False
     bound = False
     complete = False
+    was_waiting = False
     async with httpx.AsyncClient(headers={"X-API-Key": api_key}, trust_env=False,
                                  follow_redirects=False, timeout=15, transport=transport) as client:
         api = _Api(client, base)
@@ -371,12 +373,20 @@ async def run_pyload_candidate(*, url: str, api_url: str, api_key: str, shared_r
                         bound = False
                     output, identity = await _handoff(shared_root, label, row, workdir, is_cancelled)
                     break
+                deadline = None
+                if on_manual_wait is not None and (status in PENDING or was_waiting):
+                    deadline = await on_manual_wait(was_waiting)
                 if status in REJECTED:
                     raise _fail("pyLoad transfer did not complete", REJECTED[status])
                 if status not in PENDING:
                     raise _fail("Unknown pyLoad transfer status")
-                await on_progress({"state": "downloading", "percent": None, "downloaded_bytes": None,
-                                   "total_bytes": row.get("size") if type(row.get("size")) is int and row["size"] > 0 else None})
+                was_waiting = deadline is not None
+                progress = {"state": "captcha-waiting" if was_waiting else "downloading",
+                            "percent": None, "downloaded_bytes": None,
+                            "total_bytes": row.get("size") if type(row.get("size")) is int and row["size"] > 0 else None}
+                if was_waiting:
+                    progress["verification_expires_at"] = deadline
+                await on_progress(progress)
                 await asyncio.sleep(poll_interval)
             await api.delete_owned(identifier, label)
             owned = False

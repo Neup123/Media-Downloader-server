@@ -1644,7 +1644,7 @@ components:
         error: { type: [string, 'null'] }
         failure_reason:
           anyOf:
-            - { type: string, enum: [cookie_auth_required] }
+            - { type: string, enum: [cookie_auth_required, captcha_timeout] }
             - { type: 'null' }
           default: null
           description: Safe typed remedy for the current failed attempt; null otherwise or for legacy records.

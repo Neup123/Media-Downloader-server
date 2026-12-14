@@ -44,6 +44,8 @@ class Fixture:
             row = {"fid": 9, "package_id": 7, "name": name, "url": SOURCE,
                    "size": len(DATA) + (1 if self.fault == "size" else 0),
                    "status": 3 if not self.dest or self.polls == 1 else 0}
+            if self.fault == "manual-wait" and self.dest and self.polls <= 2:
+                row["status"] = 3
             if self.fault in {"failed", "failed-extra", "failed-replaced", "failed-cleanup"} and self.dest:
                 row["status"] = 8
             if self.fault == "wrong-fid" and self.dest:
@@ -91,11 +93,12 @@ def exercise(tmp_path, fault=None, cancel=False, **kwargs):
         logs.append(msg)
     async def progress(_):
         pass
+    progress_callback = kwargs.pop("on_progress", progress)
     async def cancelled():
         return cancel and fixture.dest == 1
     async def run():
         return await run_pyload_candidate(url=SOURCE, api_url="http://127.0.0.1:8000",
-            api_key="pl_fixture_only", shared_root=shared, workdir=work, on_progress=progress,
+            api_key="pl_fixture_only", shared_root=shared, workdir=work, on_progress=progress_callback,
             on_log=log, is_cancelled=cancelled, poll_interval=0,
             transport=httpx.MockTransport(fixture.handle), **kwargs)
     return fixture, work, logs, run
@@ -319,3 +322,36 @@ def test_isolated_worker_rejects_nonfixture_owners_and_sources(
         finally:
             await worker.services.close()
     asyncio.run(run())
+
+
+@pytest.mark.parametrize("expire", [False, True])
+def test_manual_wait_progress_resume_or_expiry_cleans_owned_package(tmp_path, expire):
+    from app.engine_failures import EngineFailureKind
+    from app.user_failures import user_failure_reason
+    observed = []
+    polls = []
+    async def progress(data):
+        observed.append(data)
+    async def wait(was_waiting):
+        polls.append(was_waiting)
+        if not was_waiting:
+            return 2000000000.0
+        if expire:
+            raise EngineFailure(EngineFailureKind.CAPTCHA_TIMEOUT, "synthetic expiry")
+        return None
+    fixture, work, _, run = exercise(
+        tmp_path, "manual-wait", on_manual_wait=wait, on_progress=progress)
+    if expire:
+        with pytest.raises(EngineFailure) as caught:
+            asyncio.run(run())
+        assert user_failure_reason(caught.value).value == "captcha_timeout"
+        assert not list(work.iterdir())
+    else:
+        assert asyncio.run(run()) == [work / "fixture.bin"]
+        assert observed[1]["state"] == "downloading"
+        assert "verification_expires_at" not in observed[1]
+    assert polls == [False, True]
+    assert observed[0]["state"] == "captcha-waiting"
+    assert observed[0]["verification_expires_at"] == 2000000000.0
+    assert fixture.deleted
+    assert not (fixture.root / fixture.label).exists()

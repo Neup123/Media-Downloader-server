@@ -14,7 +14,9 @@ def user_failure_reason(
     error: Exception, *, during_delivery: bool = False,
     cookie_guidance: Literal["selected", "available"] | None = None,
 ) -> JobFailureReason | None:
-    """Only a typed engine auth failure with an actionable cookie remedy."""
+    """Only typed, actionable engine failures."""
+    if not during_delivery and isinstance(error, EngineFailure) and error.kind == EngineFailureKind.CAPTCHA_TIMEOUT:
+        return JobFailureReason.CAPTCHA_TIMEOUT
     if (not during_delivery and isinstance(error, EngineFailure)
             and error.kind == EngineFailureKind.AUTH_REQUIRED
             and cookie_guidance in {"selected", "available"}):
@@ -74,6 +76,7 @@ def user_failure_message(
             EngineFailureKind.RATE_LIMITED: "The source is limiting requests. Wait before trying again.",
             EngineFailureKind.YOUTUBE_UNSUPPORTED_FORMAT: "The engine could not handle this video format.",
             EngineFailureKind.TIMEOUT: "The fallback engine took too long. Try again.",
+            EngineFailureKind.CAPTCHA_TIMEOUT: "Manual verification expired before an answer was accepted. Retry the download.",
             EngineFailureKind.UNSUPPORTED: "The engine does not support this source link. Try a supported link.",
             EngineFailureKind.NETWORK: "The engine could not reach the source. Check the connection and try again.",
             EngineFailureKind.CERTIFICATE: "The source certificate could not be verified. Contact the administrator.",

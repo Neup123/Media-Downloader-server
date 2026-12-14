@@ -17,6 +17,7 @@ class EngineFailureKind(StrEnum):
     METADATA_ONLY = "metadata_only"
     YOUTUBE_UNSUPPORTED_FORMAT = "youtube_unsupported_format"
     TIMEOUT = "timeout"
+    CAPTCHA_TIMEOUT = "captcha_timeout"
     UNKNOWN = "unknown"
 
 

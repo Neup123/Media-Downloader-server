@@ -162,6 +162,8 @@ def test_http_gateway_reaches_real_owner_binding_and_private_transport(settings,
                 row, = pending.json()
                 assert set(row) == {"job_id", "seconds_remaining"}
                 assert row["job_id"] == job_id and 1 <= row["seconds_remaining"] <= 60
+                assert await manager.pyload_wait_deadline(job_id, "bob") is None
+                assert await manager.pyload_wait_deadline(job_id, "alice") is not None
                 first = await post("task", scope)
                 assert first.status_code == 200 and first.headers["cache-control"] == "no-store"
                 view = first.json()
@@ -177,6 +179,17 @@ def test_http_gateway_reaches_real_owner_binding_and_private_transport(settings,
                 assert calls.count("/core-candidate/manual/answer") == 1
                 assert (await post("task", scope)).status_code == 404
                 assert (await post("waiting", {"owner_id": "alice"})).json() == []
+                assert await manager.pyload_wait_deadline(job_id, "alice", was_waiting=True) is None
+                native_task["task_id"] += 1
+                assert await manager.pyload_wait_deadline(job_id, "alice") is not None
+                service.pyload_manual_tasks[job_id].deadline = 0
+                from app.engine_failures import EngineFailure, EngineFailureKind
+                try:
+                    await manager.pyload_wait_deadline(job_id, "alice", was_waiting=True)
+                except EngineFailure as exc:
+                    assert exc.kind == EngineFailureKind.CAPTCHA_TIMEOUT
+                else:
+                    raise AssertionError("Observed unconsumed expiry was not classified")
                 await manager.bind_pyload_package(job_id, None)
                 before = len(calls)
                 assert (await post("task", scope)).status_code == 404
