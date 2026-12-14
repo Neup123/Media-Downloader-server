@@ -21,7 +21,8 @@ WORKDIR /app
 COPY requirements.txt .
 RUN python -m pip install --no-cache-dir -r requirements.txt
 COPY app ./app
-COPY scripts/prepare_disposable_pyload_profile.py scripts/smoke_pyload_candidate.py ./scripts/
+COPY VERSION openapi.yaml ./
+COPY scripts/prepare_disposable_pyload_profile.py scripts/smoke_pyload_candidate.py scripts/native_service_control.py ./scripts/
 COPY scripts/pyload_captcha_owner_hook.py scripts/pyload_candidate_manual_api.py scripts/run_pyload_candidate.py ./scripts/
 ENV PYTHONPATH=/app DATA_DIR=/data
 USER downloader

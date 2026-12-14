@@ -6,6 +6,7 @@ on:
       - scripts/fetch_pyload_candidate.py
       - scripts/prepare_disposable_pyload_profile.py
       - scripts/smoke_pyload_candidate.py
+      - scripts/native_service_control.py
       - scripts/check_pyload_captcha_contract.py
       - scripts/check_pyload_captcha_owner_hook.py
       - scripts/pyload_captcha_owner_hook.py
