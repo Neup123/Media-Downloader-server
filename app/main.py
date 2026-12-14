@@ -1459,6 +1459,10 @@ def build_job(payload: JobCreate, session: Session, config: Settings) -> Job:
         gallery_items = raw_overrides.pop("gallery_items") if has_gallery_items else None
         has_gallery_ids = engine == "gallery-dl" and "gallery_item_ids" in raw_overrides
         gallery_ids = raw_overrides.pop("gallery_item_ids") if has_gallery_ids else None
+        has_gallery_cbz = engine == "gallery-dl" and "gallery_pack_cbz" in raw_overrides
+        gallery_pack_cbz = raw_overrides.pop("gallery_pack_cbz") if has_gallery_cbz else None
+        if has_gallery_cbz and (not has_gallery_ids or gallery_pack_cbz is not True):
+            raise ValueError("CBZ packing requires selected chapter page identities")
         if has_gallery_items and has_gallery_ids:
             raise ValueError("Choose gallery indexes or file identities, not both")
         job_overrides = {} if engine == "telegram" else validate_engine_settings(engine, raw_overrides, partial=True, job_overrides=True)
@@ -1477,13 +1481,16 @@ def build_job(payload: JobCreate, session: Session, config: Settings) -> Job:
             overrides["gallery_items"] = selection[0]
         if has_gallery_ids:
             from app.adapters.gallery_dl import _effective_settings
-            from app.gallery_selection import validate_gallery_identity_settings
+            from app.gallery_selection import validate_gallery_identity_settings, validate_gallery_cbz_settings
             overrides["gallery_item_ids"] = gallery_ids
+            if has_gallery_cbz:
+                overrides["gallery_pack_cbz"] = gallery_pack_cbz
             saved = session.get(EngineSetting, "gallery-dl")
             effective = _effective_settings(
                 {**ENGINE_DEFAULTS["gallery-dl"], **(saved.settings if saved else {})}, overrides,
             )
             overrides["gallery_item_ids"] = validate_gallery_identity_settings(effective)
+            validate_gallery_cbz_settings(url, effective)
         if engine == "yt-dlp":
             allow_playlist = overrides.get("allow_playlist")
             if allow_playlist is None:
