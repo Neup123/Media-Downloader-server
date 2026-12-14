@@ -53,6 +53,11 @@ class Fixture:
             return httpx.Response(200, json={"pid": 7, "name": self.label,
                 "folder": "some-other-package" if self.fault == "folder" else self.label,
                 "dest": self.dest, "links": [row, row] if self.fault == "multiple" else [row]})
+        if route == "attach":
+            assert request.url.path == "/core-candidate/manual/attach"
+            assert self.dest == 0
+            assert json.loads(request.content) == {"package_id": 7, "file_id": 9, "label": self.label}
+            return httpx.Response(200, json={"attached": self.fault != "attach-denied"})
         if route == "push_to_queue":
             assert json.loads(request.content) == {"package_id": 7}
             self.dest = 1
@@ -350,8 +355,20 @@ def test_manual_wait_progress_resume_or_expiry_cleans_owned_package(tmp_path, ex
         assert asyncio.run(run()) == [work / "fixture.bin"]
         assert observed[1]["state"] == "downloading"
         assert "verification_expires_at" not in observed[1]
+    assert fixture.calls.index("attach") < fixture.calls.index("push_to_queue")
     assert polls == [False, True]
     assert observed[0]["state"] == "captcha-waiting"
     assert observed[0]["verification_expires_at"] == 2000000000.0
     assert fixture.deleted
     assert not (fixture.root / fixture.label).exists()
+
+
+def test_owned_manual_attachment_failure_never_queues(tmp_path):
+    async def wait(_):
+        raise AssertionError("Must not poll a rejected attachment")
+    fixture, _, _, run = exercise(tmp_path, "attach-denied", on_manual_wait=wait)
+    with pytest.raises(EngineFailure):
+        asyncio.run(run())
+    assert fixture.calls.count("attach") == 1
+    assert "push_to_queue" not in fixture.calls
+    assert fixture.deleted

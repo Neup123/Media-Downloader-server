@@ -30,7 +30,7 @@ def register_manual_api(core, bindings):
         response.headers["Cache-Control"] = "no-store"
         return response
 
-    def validate(extra=()):
+    def validate(extra=(), *, dest=1):
         # Upstream apikey_auth authenticates the key and canonical DB role.
         # A browser session is deliberately insufficient even for an admin.
         if (request.remote_addr != "127.0.0.1"
@@ -48,14 +48,27 @@ def register_manual_api(core, bindings):
         try:
             package = core.api.get_package_data(body["package_id"])
         except PackageDoesNotExists:
-            return None, reply({"error": "Owned queued package not found"}, 404)
+            return None, reply({"error": "Owned package not found in the required stage"}, 404)
         # Revalidate the current package (not merely the captured task label).
         if (package.pid != body["package_id"] or package.name != body["label"]
-                or package.folder != body["label"] or int(package.dest) != 1
+                or package.folder != body["label"] or int(package.dest) != dest
                 or len(package.links) != 1 or package.links[0].fid != body["file_id"]
                 or package.links[0].package_id != body["package_id"]):
-            return None, reply({"error": "Owned queued package not found"}, 404)
+            return None, reply({"error": "Owned package not found in the required stage"}, 404)
         return body, None
+
+    @app.post(PREFIX + "/attach")
+    @apikey_auth
+    @rate_limit(count=30, period=60)
+    def candidate_attach():
+        body, error = validate(dest=0)
+        if error is not None:
+            return error
+        # The upstream presence marker is global and expires by its native
+        # timeout. Only a verified collector's trusted client can attach.
+        # This exposes no task or response, and never starts a download.
+        core.last_client_connected = time.monotonic()
+        return reply({"attached": True})
 
     @app.post(PREFIX + "/image")
     @apikey_auth

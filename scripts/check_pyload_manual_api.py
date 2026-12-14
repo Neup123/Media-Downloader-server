@@ -29,7 +29,6 @@ def fixture(core, label, plugin):
     package_id = core.api.add_package(label, [SOURCE], dest=0)
     package = core.api.get_package_data(package_id)
     file_id = package.links[0].fid
-    core.api.push_to_queue(package_id)
     identity = {"package_id": package_id, "file_id": file_id, "label": label}
     captcha = object.__new__(BaseCaptcha)
     captcha.pyload = core
@@ -57,6 +56,20 @@ def verify(core, key):
                 headers = {"X-API-Key": supplied} if supplied else {}
                 return client.post(PREFIX + route, json=body, headers=headers,
                                    environ_base={"REMOTE_ADDR": remote})
+            core.last_client_connected = 0
+            assert post("/attach", a, None).status_code in (401, 403)
+            assert post("/attach", a, remote="192.0.2.1").status_code == 403
+            assert post("/attach", {**a, "label": b["label"]}).status_code == 404
+            assert core.last_client_connected == 0
+            assert post("/image", a).status_code == 404
+            attached = post("/attach", a)
+            assert attached.status_code == 200 and attached.get_json() == {"attached": True}
+            assert attached.headers["Cache-Control"] == "no-store"
+            assert core.is_client_connected()
+            assert post("/attach", b).get_json() == {"attached": True}
+            core.api.push_to_queue(a["package_id"])
+            core.api.push_to_queue(b["package_id"])
+            assert post("/attach", a).status_code == 404
             assert post("/image", a, None).status_code in (401, 403)
             assert post("/image", a, "invalid").status_code in (401, 403)
             assert post("/image", a, remote="192.0.2.1").status_code == 403
