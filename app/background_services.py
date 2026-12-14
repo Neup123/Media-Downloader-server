@@ -400,6 +400,21 @@ class BackgroundServices:
                     "image_base64": task["image_base64"],
                     "seconds_remaining": max(0, int(previous.deadline - now))}
 
+    async def list_pyload_manual_waiting(self, owner_id):
+        """Live, owner-filtered waiting summaries; never expose answer tokens or images."""
+        service = self.services["pyload"]
+        async with service.lock:
+            jobs = tuple(job_id for job_id in service.pyload_bindings
+                         if self._owned_pyload_binding_locked(service, job_id, owner_id) is not None)
+        waiting = []
+        for job_id in jobs:
+            # Reuse the canonical task/lease check, including revocation,
+            # consumed-response and monotonic deadline handling.
+            view = await self.read_pyload_manual_task(job_id, owner_id)
+            if view is not None and view["seconds_remaining"] > 0:
+                waiting.append({"job_id": job_id, "seconds_remaining": view["seconds_remaining"]})
+        return waiting
+
     async def answer_pyload_manual_task(self, job_id, owner_id, verification_id, answer):
         """One opaque human-response token, valid only for the current owned lease."""
         from app.adapters.pyload_candidate import submit_manual_answer, valid_manual_answer
