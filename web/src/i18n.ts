@@ -22,6 +22,8 @@ const he: Record<string, string> = {
   'Link to download': 'קישור להורדה',
   'Paste': 'הדבקה',
   'Options': 'אפשרויות',
+  'Original attachments': 'קבצים מצורפים מקוריים',
+  'Original items: {count}. All will be downloaded; type and size are checked when the download starts.': 'פריטים מקוריים: {count}. כולם יורדו; הסוג והגודל ייבדקו בתחילת ההורדה.',
   'Add up to 50 links': 'הוספת עד 50 קישורים',
   'Recent downloads': 'הורדות אחרונות',
   'Your downloads': 'ההורדות שלי',
