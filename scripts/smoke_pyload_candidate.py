@@ -90,14 +90,19 @@ async def verify_package_handoff(root, manager, settings, sessions):
     worker = JobWorker(sessions, settings)
     worker.services = manager
     observed_bindings = []
+    owner = settings.pyload_isolated_fixture_owner
     original_binding = manager.bind_pyload_package
     async def verify_binding(job_id, identity):
         await original_binding(job_id, identity)
         if identity is not None:
             binding = manager.services['pyload'].pyload_bindings[job_id]
             assert (binding.package_id, binding.file_id, binding.label) == identity
-            assert binding.owner_id is None
+            assert binding.owner_id == owner
             assert await manager.owned_pyload_package(job_id, 'other-owner') is None
+            if owner is not None:
+                assert await manager.owned_pyload_package(job_id, owner) == identity
+            else:
+                assert await manager.owned_pyload_package(job_id, None) is None
         else:
             assert job_id not in manager.services['pyload'].pyload_bindings
         observed_bindings.append(identity)
@@ -107,7 +112,17 @@ async def verify_package_handoff(root, manager, settings, sessions):
         with sessions() as session:
             assert pyload_candidate_permitted(session, settings)
             assert not engine_permitted(session, "pyload"), "Public registry must remain closed"
-            job = Job(engine="pyload", url=url, status="queued")
+            delivery_token = None
+            if owner is not None:
+                from app.delivery import encrypt_job_delivery
+                from app.schemas import DeliverySettingsIn
+                assert owner == "admin"
+                delivery_token = encrypt_job_delivery(DeliverySettingsIn(
+                    mode="webdav", webdav_url="http://127.0.0.1/remote.php/dav/files/admin",
+                    username=owner, app_password=os.environ["NEXTCLOUD_ADMIN_PASSWORD"], folder="",
+                ), owner, settings)
+            job = Job(engine="pyload", url=url, status="queued", owner_id=owner,
+                      delivery_token=delivery_token)
             session.add(job)
             session.commit()
             job_id = job.id
@@ -136,7 +151,8 @@ async def verify_package_handoff(root, manager, settings, sessions):
             assert record["delivery"] == "webdav" and record["size_bytes"] == len(payload)
             parts = urlsplit(record["path"])
             assert (parts.scheme, parts.netloc) == ("http", "127.0.0.1")
-            assert parts.path.startswith("/remote.php/dav/files/admin/PyLoad-E2E/" + job_id + "/")
+            assert owner == "admin"
+            assert parts.path.startswith("/remote.php/dav/files/admin/" + job_id + "/")
             assert not parts.query and not parts.fragment
             digest = hashlib.sha256()
             count = 0
@@ -152,6 +168,7 @@ async def verify_package_handoff(root, manager, settings, sessions):
             assert count == len(payload) and digest.digest() == hashlib.sha256(payload).digest()
             assert not list(settings.output_dir.iterdir()), "Unexpected local delivery"
             print("ACTUAL_PYLOAD_NEXTCLOUD_WEBDAV_READBACK=PASS", flush=True)
+            print("ACTUAL_PYLOAD_OWNED_WORKER_WEBDAV_READBACK=PASS", flush=True)
         else:
             destination = Path(records[0]["path"])
             assert destination.is_relative_to(settings.output_dir)
@@ -216,6 +233,7 @@ async def smoke():
                             aria2_rpc_port=16800, encryption_key=encryption_key, allow_private_targets=False,
                             allow_private_webdav_targets=webdav, allow_insecure_webdav=webdav,
                             pyload_isolated_candidate_worker=os.getenv("PYLOAD_ISOLATED_PACKAGE_SMOKE") == "1",
+                            pyload_isolated_fixture_owner="admin" if webdav else None,
                             pyload_api_key=key, pyload_shared_root=downloads,
                             pyload_command=json.dumps(command))
         settings.prepare_directories()
@@ -224,16 +242,8 @@ async def smoke():
         sessions = make_session_factory(engine)
         manager = BackgroundServices(sessions, settings, grace=.2, readiness_timeout=45)
         try:
-            if webdav:
-                from app.delivery import set_delivery_settings
-                from app.schemas import DeliverySettingsIn
-                with sessions() as session:
-                    configured = set_delivery_settings(session, DeliverySettingsIn(
-                        mode="webdav", webdav_url="http://127.0.0.1/remote.php/dav/files/admin",
-                        username="admin", app_password=os.environ["NEXTCLOUD_ADMIN_PASSWORD"],
-                        folder="PyLoad-E2E",
-                    ), settings)
-                    assert configured["password_configured"] is True
+            # No global WebDAV settings: the owned fixture must use its encrypted
+            # per-job delivery snapshot, never an administrator fallback.
 
             assert manager.settings_view("pyload")["settings"] == {"mode": "off"}
             await manager.apply("pyload")

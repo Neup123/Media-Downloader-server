@@ -80,3 +80,100 @@ def test_invalid_or_failed_operation_never_echoes_answer(client, auth_headers, m
         assert result.headers["cache-control"] == "no-store"
         assert "secret-fixture" not in result.text
         assert "sensitive-fixture-detail" not in result.text
+
+def test_http_gateway_reaches_real_owner_binding_and_private_transport(settings, monkeypatch):
+    """Use the actual app, database, manager and adapter; only native wire is synthetic."""
+    import asyncio
+    import json
+    from dataclasses import replace
+    from functools import partial
+    from types import SimpleNamespace
+
+    import httpx
+
+    from app.adapters import pyload_candidate
+    from app.background_services import ServiceState
+    from app.db import EngineSetting, Job
+    from app.main import create_app
+
+    # Actual namespace/process enforcement is exercised by isolated Docker CI.
+    monkeypatch.setattr("app.engine_gate.pyload_isolated_worker_allowed", lambda _: True)
+    monkeypatch.setattr("app.pyload_manual_gateway.pyload_isolated_worker_allowed", lambda _: True)
+    identity = (7, 9, "core-" + "c" * 32)
+    private_key = "pl_synthetic_fixture"
+    calls = []
+    native_task = {"task_id": 41, "image_mime": VIEW["image_mime"],
+                   "image_base64": VIEW["image_base64"], "seconds_remaining": 60}
+
+    def native_wire(request):
+        assert request.url.host == "127.0.0.1" and request.url.port == 8000
+        assert request.headers["X-API-Key"] == private_key
+        body = json.loads(request.content)
+        assert tuple(body[key] for key in ("package_id", "file_id", "label")) == identity
+        calls.append(request.url.path)
+        if request.url.path == "/core-candidate/manual/image":
+            return httpx.Response(200, json={"task": native_task})
+        assert request.url.path == "/core-candidate/manual/answer"
+        assert body["task_id"] == 41 and body["answer"] == "human"
+        return httpx.Response(200, json={"accepted": True})
+
+    wire = httpx.MockTransport(native_wire)
+    monkeypatch.setattr(pyload_candidate, "read_manual_image",
+                        partial(pyload_candidate.read_manual_image, transport=wire))
+    monkeypatch.setattr(pyload_candidate, "submit_manual_answer",
+                        partial(pyload_candidate.submit_manual_answer, transport=wire))
+
+    async def run():
+        app = create_app(replace(settings, pyload_api_key=private_key), start_worker=True)
+        manager = app.state.worker.services
+        service = manager.services["pyload"]
+        # No worker lifespan, subprocess, provider or external network is started.
+        try:
+            with manager.sessions() as session:
+                session.add(EngineSetting(engine="pyload", settings={"mode": "always"}))
+                job = Job(engine="pyload", url="https://example.test/fixture.bin",
+                          status="starting", owner_id="alice")
+                session.add(job)
+                session.commit()
+                job_id = job.id
+            service.transition(ServiceState.STARTING)
+            service.transition(ServiceState.RUNNING)
+            service.process = SimpleNamespace(returncode=None)
+            service.users.add(job_id)
+            await manager.bind_pyload_package(job_id, identity)
+            async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app),
+                                         base_url="http://core.test") as http:
+                scope = {"job_id": job_id, "owner_id": "alice"}
+                headers = {"X-API-Key": settings.api_token}
+
+                async def post(action, body, supplied=headers):
+                    return await http.post(PREFIX + "/" + action, json=body, headers=supplied)
+
+                assert (await post("task", scope, {})).status_code == 401
+                assert (await post("task", {**scope, "owner_id": "bob"})).status_code == 404
+                assert not calls
+                first = await post("task", scope)
+                assert first.status_code == 200 and first.headers["cache-control"] == "no-store"
+                view = first.json()
+                assert set(view) == set(VIEW)
+                assert view["image_base64"] == VIEW["image_base64"]
+                assert 1 <= view["seconds_remaining"] <= 60
+                assert (await post("task", scope)).json()["verification_id"] == view["verification_id"]
+                answer = {**scope, "verification_id": view["verification_id"], "answer": "human"}
+                assert (await post("answer", {**answer, "owner_id": "bob"})).status_code == 404
+                results = await asyncio.gather(post("answer", answer), post("answer", answer))
+                assert sorted(result.status_code for result in results) == [200, 404]
+                assert next(result for result in results if result.status_code == 200).json() == {"accepted": True}
+                assert calls.count("/core-candidate/manual/answer") == 1
+                assert (await post("task", scope)).status_code == 404
+                await manager.bind_pyload_package(job_id, None)
+                before = len(calls)
+                assert (await post("task", scope)).status_code == 404
+                assert (await post("answer", answer)).status_code == 404
+                assert len(calls) == before
+        finally:
+            service.process = None
+            await manager.close()
+            app.state.engine.dispose()
+
+    asyncio.run(run())

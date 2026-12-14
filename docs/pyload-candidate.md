@@ -66,10 +66,16 @@ remain closed. No external hoster/account, paid service or production dispatch i
 The same candidate workflow also starts a disposable Nextcloud 35.0.2
 container with no external network, then runs the existing worker smoke
 in its loopback-only network namespace. The actual pyLoad package
-handoff, canonical delivery settings writer, encrypted WebDAV password,
-completion manifest and authenticated Nextcloud streaming readback are
-exercised together. The fixture verifies the delivered size and SHA-256,
-and checks that no local destination was used. Only a fixed loopback DAV
+handoff, canonical per-job encrypted delivery writer, owner-bound service
+lease, completion manifest and authenticated Nextcloud streaming readback
+are exercised together. Only the constructor-only test configuration may
+select the disposable Nextcloud owner; a different owner or nonfixture
+source is rejected before the daemon is acquired. Neither the fixture owner
+nor the test admission flag is read from the deployment environment.
+The ownerless local fixture remains separate. The WebDAV fixture uses the
+disposable user's Files root, not global WebDAV settings, and verifies
+delivered size and SHA-256. It checks that no local destination was used
+and that a different owner cannot look up the live package. Only a fixed loopback DAV
 destination is enabled in this test, after verifying the namespace and
 dropping the candidate's capabilities. The ordinary source restrictions
 and production admission are unchanged. The temporary server and its
@@ -134,5 +140,35 @@ authentication run against a generated disposable profile; two dummy tasks
 with identical source URLs test denial, separate responses and replay.
 The real isolated daemon smoke also confirms the private listener rejects
 unauthenticated requests. These routes are not installed in production,
-not exposed to Nextcloud, and do not implement any solver. Live provider,
-Core-to-daemon gateway, signed UI and notification acceptance remain open.
+not exposed directly to Nextcloud, and do not implement any solver.
+
+## Trusted Core and signed Nextcloud gateway
+
+Core #338 and #340 implement the candidate transport and trusted-server
+HTTP boundary; Nextcloud #357 implements the signed-user forwarding boundary.
+The private daemon routes remain loopback-only. Core exposes
+`POST /api/v1/pyload/manual/task` and `POST /api/v1/pyload/manual/answer`
+only when the existing isolated-worker predicate passes. The trusted server
+must authenticate with the Core API key and derive `owner_id` from signed
+identity; a browser must never receive the Core key. Nextcloud's
+`/user/api/pyload/manual/{action}` derives the owner server-side. The
+task response contains an opaque verification ID, PNG/JPEG data and
+remaining seconds, not native package/file/task IDs. A successful answer
+acknowledges forwarding only, not provider acceptance or download completion.
+Expiry, revocation and one-use semantics stay in the existing service manager.
+
+Operators: there is no production control or supported public pyLoad
+download flow yet. Do not enable the isolated test configuration in a
+normal deployment or expose the daemon's private listener.
+
+Acceptance: the `pyLoad prerelease candidate` workflow covers the pinned
+actual daemon, private synthetic image-task contract, process lifecycle,
+local file and disposable WebDAV readback; its pull-request path filter
+includes both the trusted gateway and its transport tests. The main Test
+workflow covers the gateway HTTP schema and redacted failures using
+controlled manager fixtures. Nextcloud's gateway tests and disposable
+AppAPI checks cover signed forwarding and general installation; they do
+not demonstrate an actual provider challenge through the native UI.
+A combined live manual challenge through every layer, UI/notification
+acceptance, external authorized hoster and premium-account acceptance, and
+production admission remain outstanding.

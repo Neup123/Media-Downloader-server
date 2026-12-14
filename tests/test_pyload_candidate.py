@@ -174,11 +174,13 @@ def test_candidate_worker_never_admitted_by_production_env(monkeypatch, tmp_path
     from app.engine_gate import pyload_isolated_worker_allowed
     monkeypatch.setenv("DATA_DIR", str(tmp_path))
     monkeypatch.setenv("PYLOAD_ISOLATED_CANDIDATE_WORKER", "true")
+    monkeypatch.setenv("PYLOAD_ISOLATED_FIXTURE_OWNER", "admin")
     monkeypatch.setenv("PYLOAD_API_KEY", "pl_fixture_only")
     monkeypatch.setenv("PYLOAD_SHARED_ROOT", str(tmp_path))
     monkeypatch.setenv("PYLOAD_COMMAND", '["pyload"]')
     settings = Settings.from_env()
     assert not settings.pyload_isolated_candidate_worker
+    assert settings.pyload_isolated_fixture_owner is None
     assert not pyload_isolated_worker_allowed(settings)
 
 
@@ -281,3 +283,39 @@ def test_binding_failure_does_not_skip_owned_cleanup(tmp_path, fail_at):
     assert not (fixture.root / fixture.label).exists()
     if fail_at == "register":
         assert "push_to_queue" not in fixture.calls
+
+@pytest.mark.parametrize("configured_owner,job_owner,webdav,source", [
+    (None, "alice", True, "http://192.0.0.9:12345/fixture.bin"),
+    ("alice", "bob", True, "http://192.0.0.9:12345/fixture.bin"),
+    ("alice", None, True, "http://192.0.0.9:12345/fixture.bin"),
+    ("alice", "alice", False, "http://192.0.0.9:12345/fixture.bin"),
+    ("alice", "alice", True, "https://example.test/fixture.bin"),
+])
+def test_isolated_worker_rejects_nonfixture_owners_and_sources(
+        client, settings, monkeypatch, configured_owner, job_owner, webdav, source):
+    from dataclasses import replace
+    from app.db import Job
+    from app.worker import JobWorker
+    # Exercise the actual early worker admission after simulating the
+    # namespace gate. The real namespace is checked in Docker CI.
+    monkeypatch.setattr("app.worker.pyload_candidate_permitted", lambda *_: True)
+    async def forbidden(*args, **kwargs):
+        pytest.fail("nonfixture job reached service acquisition")
+    monkeypatch.setattr("app.background_services.BackgroundServices.acquire", forbidden)
+    worker = JobWorker(client.app.state.session_factory, replace(
+        settings, pyload_isolated_fixture_owner=configured_owner,
+        allow_private_webdav_targets=webdav, allow_insecure_webdav=webdav,
+    ))
+    with worker.session_factory() as session:
+        job = Job(engine="pyload", url=source, status="queued", owner_id=job_owner)
+        session.add(job)
+        session.commit()
+        job_id = job.id
+    async def run():
+        try:
+            await worker._execute(job_id)
+            with worker.session_factory() as session:
+                assert session.get(Job, job_id).status == "failed"
+        finally:
+            await worker.services.close()
+    asyncio.run(run())

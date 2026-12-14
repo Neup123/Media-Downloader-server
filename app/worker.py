@@ -463,7 +463,10 @@ class JobWorker:
                 # Reject non-fixture jobs before any recovery or delivery, too.
                 from urllib.parse import urlsplit
                 parsed = urlsplit(url)
-                if (owner_id is not None or overrides or parsed.scheme != "http"
+                if (owner_id != self.settings.pyload_isolated_fixture_owner
+                        or (owner_id is not None and not (self.settings.allow_private_webdav_targets
+                                                          and self.settings.allow_insecure_webdav))
+                        or overrides or parsed.scheme != "http"
                         or parsed.hostname != "192.0.0.9" or parsed.path != "/fixture.bin"
                         or parsed.username or parsed.password or parsed.query or parsed.fragment):
                     raise ValueError("Isolated pyLoad candidate accepts fixture jobs only")
