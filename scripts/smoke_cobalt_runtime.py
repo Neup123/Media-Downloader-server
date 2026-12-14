@@ -15,10 +15,10 @@ from pathlib import Path
 
 import httpx
 
-from app.background_services import BackgroundServices
+from native_service_control import NativeServiceControl
 from app.adapters.cobalt_cookies import translate_cookie_export
 from app.config import Settings
-from app.db import Job, initialize_database, make_engine, make_session_factory
+from app.db import Job
 
 SOURCE = Path("/opt/cobalt/source")
 PORTS = (9000, 9001)
@@ -73,12 +73,11 @@ async def smoke():
                             output_dir=root / "downloads", max_concurrent_downloads=1,
                             aria2_rpc_port=16800, encryption_key=None, allow_private_targets=False,
                             cobalt_guarded_runtime=True)
-        settings.prepare_directories()
-        engine = make_engine(settings.database_url)
-        initialize_database(engine)
-        sessions = make_session_factory(engine)
-        manager = BackgroundServices(sessions, settings, grace=.2, readiness_timeout=45)
+        control = NativeServiceControl(settings, "cobalt")
+        manager = control.manager
+        sessions = control.app.state.session_factory
         try:
+            await control.verify_initial()
             assert manager.settings_view("cobalt")["activation_available"] is True
             assert manager.settings_view("cobalt")["settings"] == {"mode": "off"}
             await manager.apply("cobalt")
@@ -86,7 +85,7 @@ async def smoke():
             await wait_ports(False)
             print("FRESH_OFF=PASS", flush=True)
 
-            mode = await manager.save_mode("cobalt", {"mode": "always"})
+            mode = await control.save_mode("cobalt", {"mode": "always"})
             assert mode["state"] == "running" and mode["service_error"] is None, mode
             await wait_ports(True)
             listeners_are_loopback()
@@ -119,7 +118,7 @@ async def smoke():
             print("ACTUAL_ALWAYS_LOOPBACK=PASS VERSION=" + version + " COMMIT=" + commit, flush=True)
             print("IDLE_PROCESS_RSS_KIB=" + rss.split()[1], flush=True)
 
-            mode = await manager.save_mode("cobalt", {"mode": "on-demand"})
+            mode = await control.save_mode("cobalt", {"mode": "on-demand"})
             assert mode["state"] == "stopped" and process.returncode is not None
             await wait_ports(False)
             assert manager.services["cobalt"].cobalt_key is None and not old_key_path.exists()
@@ -190,12 +189,12 @@ async def smoke():
                 assert denied.json()["error"]["code"] == "error.api.auth.key.not_found"
             await manager.release("cobalt", ids[1])
             print("ACTUAL_PRIVATE_COOKIE_GENERATION_ISOLATED=PASS", flush=True)
-            mode = await manager.save_mode("cobalt", {"mode": "off"})
+            mode = await control.save_mode("cobalt", {"mode": "off"})
             assert mode["state"] == "stopped"
             await wait_ports(False)
+            print("ACTUAL_COBALT_AUTHENTICATED_ADMIN_CONTROL=PASS", flush=True)
         finally:
-            await manager.close()
-            engine.dispose()
+            await control.close()
     print("COBALT_RUNTIME_SMOKE=PASS", flush=True)
 
 

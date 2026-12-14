@@ -120,7 +120,7 @@ jobs:
       - name: Verify actual authenticated cobalt lifecycle without network
         run: |
           docker run --rm --network none --cap-drop ALL --entrypoint python \
-            -e PYTHONPATH=/app -v "$PWD/scripts/smoke_cobalt_runtime.py:/tmp/smoke_cobalt_runtime.py:ro" \
+            -e PYTHONPATH=/app -v "$PWD/scripts/native_service_control.py:/tmp/native_service_control.py:ro" -v "$PWD/scripts/smoke_cobalt_runtime.py:/tmp/smoke_cobalt_runtime.py:ro" \
             downloader-cobalt:test /tmp/smoke_cobalt_runtime.py
       - name: Check optional guard namespace and actual daemon
         shell: bash
@@ -141,6 +141,6 @@ jobs:
           docker exec cobalt-test-guard ip6tables -w -C DOWNLOADER_EGRESS ! -d 2000::/3 -j REJECT
           docker run --rm --network container:cobalt-test-guard --cap-drop ALL \
             --security-opt no-new-privileges:true --entrypoint python \
-            -e PYTHONPATH=/app -v "$PWD/scripts/smoke_cobalt_runtime.py:/tmp/smoke_cobalt_runtime.py:ro" \
+            -e PYTHONPATH=/app -v "$PWD/scripts/native_service_control.py:/tmp/native_service_control.py:ro" -v "$PWD/scripts/smoke_cobalt_runtime.py:/tmp/smoke_cobalt_runtime.py:ro" \
             downloader-cobalt:test /tmp/smoke_cobalt_runtime.py
           echo GUARDED_COBALT_LIFECYCLE=PASS

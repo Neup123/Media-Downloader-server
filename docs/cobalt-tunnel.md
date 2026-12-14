@@ -43,3 +43,8 @@ upstream flattened response-cookie updates are disabled. The original vault
 file is never changed. Only synthetic tests and the guarded native daemon
 smoke are in scope; live provider and production host acceptance are not established. The signed
 Nextcloud gateway now forwards the explicit original-preview opt-in for eligible default settings, including a selected owner-scoped cookie (Nextcloud #356). The exact-head installed AppAPI/Chromium fixture passed; no actual authorized external provider was contacted. The standard image still excludes cobalt.
+
+The isolated native lifecycle smoke exercises mode changes through the real
+Core administrator API using its app-owned service manager, rejects
+unauthenticated changes, verifies readback and confirms that the other
+daemon remains Off. No external provider or production deployment is tested.

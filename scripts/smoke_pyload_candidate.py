@@ -17,9 +17,9 @@ import httpx
 
 from app.worker import JobWorker
 from app.engine_gate import pyload_candidate_permitted, engine_permitted
-from app.background_services import BackgroundServices
+from native_service_control import NativeServiceControl
 from app.config import Settings
-from app.db import Job, initialize_database, make_engine, make_session_factory
+from app.db import Job
 
 ROOT = Path(__file__).resolve().parents[1]
 INTERPRETER = "/opt/pyload/bin/python"
@@ -236,12 +236,11 @@ async def smoke():
                             pyload_isolated_fixture_owner="admin" if webdav else None,
                             pyload_api_key=key, pyload_shared_root=downloads,
                             pyload_command=json.dumps(command))
-        settings.prepare_directories()
-        engine = make_engine(settings.database_url)
-        initialize_database(engine)
-        sessions = make_session_factory(engine)
-        manager = BackgroundServices(sessions, settings, grace=.2, readiness_timeout=45)
+        control = NativeServiceControl(settings, "pyload")
+        manager = control.manager
+        sessions = control.app.state.session_factory
         try:
+            await control.verify_initial()
             # No global WebDAV settings: the owned fixture must use its encrypted
             # per-job delivery snapshot, never an administrator fallback.
 
@@ -249,7 +248,7 @@ async def smoke():
             await manager.apply("pyload")
             assert not listening(8000)
             print("FRESH_OFF=PASS", flush=True)
-            result = await manager.save_mode("pyload", {"mode": "always"})
+            result = await control.save_mode("pyload", {"mode": "always"})
             assert result["state"] == "running" and result["service_error"] is None, result
             verify_listener()
             async with httpx.AsyncClient(timeout=5, trust_env=False) as client:
@@ -272,7 +271,7 @@ async def smoke():
                        if line.startswith("VmRSS:"))
             print("AUTHENTICATED_ACTUAL_PYLOAD_LOOPBACK=PASS", flush=True)
             print("IDLE_PROCESS_RSS_KIB=" + rss.split()[1], flush=True)
-            assert (await manager.save_mode("pyload", {"mode": "on-demand"}))["state"] == "stopped"
+            assert (await control.save_mode("pyload", {"mode": "on-demand"}))["state"] == "stopped"
             await wait_closed()
             assert child.returncode is not None
             with sessions() as session:
@@ -295,10 +294,10 @@ async def smoke():
             assert child.returncode is not None
             await wait_closed()
             print("SHARED_ON_DEMAND_REAPED=PASS", flush=True)
-            assert (await manager.save_mode("pyload", {"mode": "off"}))["state"] == "stopped"
+            assert (await control.save_mode("pyload", {"mode": "off"}))["state"] == "stopped"
+            print("ACTUAL_PYLOAD_AUTHENTICATED_ADMIN_CONTROL=PASS", flush=True)
         finally:
-            await manager.close()
-            engine.dispose()
+            await control.close()
     print("PYLOAD_CANDIDATE_SMOKE=PASS", flush=True)
 
 

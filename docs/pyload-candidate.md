@@ -197,3 +197,14 @@ not a verified provider connection. Removing a personal key permits the
 internal selection helper to select a configured administrator key; a corrupt
 personal envelope fails closed instead. No user UI or external service is
 enabled; ordinary production Core still rejects these routes.
+
+### Administrative lifecycle acceptance
+
+The existing isolated native smoke now changes modes through the authenticated
+Core administrative HTTP contract (ASGI transport, same app-owned manager),
+not via direct calls to the mode writer. It verifies anonymous reads/writes
+are denied, a fresh configuration is Off, invalid modes are rejected, every
+saved mode reads back, and the other daemon remains Off without a process.
+The existing native listener, package handoff, WebDAV and teardown checks
+remain. This is not a production availability claim; the pyLoad candidate
+still reports production activation unavailable.
