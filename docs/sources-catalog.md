@@ -66,14 +66,16 @@ The account's cookies are provided once through the cookie vault; the additions 
 
 ### File hosters (via pyLoad — background service, admin opt-in)
 
-Planned hoster behavior: free transfers may have waiting times and speed caps; an optional premium account applies to its specific hoster. The isolated pyLoad candidate has verified synthetic package transport and disposable Nextcloud readback, not a live hoster or premium account. Public job admission and production settings remain unavailable ([candidate acceptance](pyload-candidate.md)).
+The isolated candidate CI reports which representative downloader plugins are actually packaged and their upstream-declared maturity from the pinned installed wheel, without importing plugin code or contacting providers. A packaged plugin is not proof of working access or a successful download. Missing plugins remain unverified. Planned hoster behavior: free transfers may have waiting times and speed caps; an optional premium account applies to its specific hoster. The isolated pyLoad candidate has verified synthetic package transport and disposable Nextcloud readback, not a live hoster or premium account. Public job admission and production settings remain unavailable ([candidate acceptance](pyload-candidate.md)).
 
-- [Rapidgator](https://rapidgator.net/) — pyLoad (supported hosters to verify at integration against pyLoad's plugin list).
-- [Nitroflare](https://nitroflare.com/) — pyLoad.
-- [1fichier](https://1fichier.com/) — pyLoad.
-- [Uploaded](https://uploaded.net/) — pyLoad.
-- [Turbobit](https://turbobit.net/) — pyLoad.
-- [Mega](https://en.wikipedia.org/wiki/Mega_(service)) (a free account adds: higher transfer quota) — pyLoad.
+Pinned wheel `pyload-ng 0.5.0b3.dev102`, [isolated inventory run](https://github.com/Neup123/Media-Downloader-server/actions/runs/49279471745) (2026-12-14): all five packaged representatives declare upstream maturity `testing`; none has a verified live download in this project.
+
+- [Rapidgator](https://rapidgator.net/) — packaged plugin `RapidgatorNet 0.60`.
+- [Nitroflare](https://nitroflare.com/) — packaged plugin `NitroflareCom 0.42`.
+- [1fichier](https://1fichier.com/) — packaged plugin `OneFichierCom 1.23`.
+- [Turbobit](https://turbobit.net/) — packaged plugin `TurbobitNet 0.58`.
+- [Mega](https://en.wikipedia.org/wiki/Mega_(service)) — packaged plugin `MegaCoNz 0.61`.
+- Uploaded (legacy) — `UploadedTo` is absent from this wheel; do not advertise support.
 
 ## 3. Cookies required
 
