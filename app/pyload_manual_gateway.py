@@ -1,0 +1,87 @@
+"""Trusted server-side manual image challenge API, candidate-only.
+
+The gateway derives owner_id from its signed identity, never from browser
+input. The API key authenticates a trusted server, not an end user.
+"""
+from __future__ import annotations
+
+from typing import Literal
+
+from fastapi import APIRouter, Depends, HTTPException, Response
+from pydantic import BaseModel, ConfigDict, Field, SecretStr, field_validator
+
+from app.adapters.pyload_candidate import valid_manual_answer
+from app.engine_gate import pyload_isolated_worker_allowed
+
+PREFIX = "/api/v1/pyload/manual"
+_NO_STORE = {"Cache-Control": "no-store"}
+
+
+class ManualScopeIn(BaseModel):
+    model_config = ConfigDict(extra="forbid", strict=True, hide_input_in_errors=True)
+    job_id: str = Field(pattern=r"^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$")
+    owner_id: str = Field(min_length=1, max_length=255)
+
+    @field_validator("owner_id")
+    @classmethod
+    def validate_owner(cls, value):
+        if not value.strip() or not value.isprintable():
+            raise ValueError("Invalid owner")
+        return value
+
+
+class ManualAnswerIn(ManualScopeIn):
+    verification_id: str = Field(pattern=r"^[0-9a-f]{32}$")
+    answer: SecretStr = Field(min_length=1, max_length=128)
+
+
+class ManualTaskOut(BaseModel):
+    model_config = ConfigDict(extra="forbid", strict=True)
+    verification_id: str = Field(pattern=r"^[0-9a-f]{32}$")
+    image_mime: Literal["image/png", "image/jpeg"]
+    image_base64: str = Field(min_length=1, max_length=131072)
+    seconds_remaining: int = Field(ge=1, le=3600)
+
+
+class ManualAnswerOut(BaseModel):
+    accepted: bool
+
+
+def pyload_manual_router(settings, manager, authenticate):
+    def require_candidate():
+        if not pyload_isolated_worker_allowed(settings):
+            raise HTTPException(404, "Manual challenge unavailable", headers=_NO_STORE)
+
+    router = APIRouter(prefix=PREFIX, tags=["engines"],
+                       dependencies=[Depends(authenticate), Depends(require_candidate)])
+
+    @router.post("/task", response_model=ManualTaskOut)
+    async def task(payload: ManualScopeIn, response: Response):
+        response.headers.update(_NO_STORE)
+        try:
+            result = await manager().read_pyload_manual_task(payload.job_id, payload.owner_id)
+            view = ManualTaskOut.model_validate(result) if result and result["seconds_remaining"] > 0 else None
+        except Exception:
+            raise HTTPException(503, "Manual challenge unavailable", headers=_NO_STORE) from None
+        if view is None:
+            raise HTTPException(404, "Manual challenge unavailable", headers=_NO_STORE)
+        return view
+
+    @router.post("/answer", response_model=ManualAnswerOut)
+    async def answer(payload: ManualAnswerIn, response: Response):
+        response.headers.update(_NO_STORE)
+        value = payload.answer.get_secret_value()
+        if not valid_manual_answer(value):
+            raise HTTPException(422, "Invalid manual answer", headers=_NO_STORE)
+        try:
+            accepted = await manager().answer_pyload_manual_task(
+                payload.job_id, payload.owner_id, payload.verification_id, value)
+        except Exception:
+            raise HTTPException(503, "Manual challenge unavailable", headers=_NO_STORE) from None
+        # The acknowledgement is only that the one-use human response was
+        # forwarded. It is not a provider-success or completed-job claim.
+        if accepted is not True:
+            raise HTTPException(404, "Manual challenge unavailable", headers=_NO_STORE)
+        return {"accepted": True}
+
+    return router

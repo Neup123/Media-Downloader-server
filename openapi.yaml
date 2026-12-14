@@ -38,6 +38,48 @@ servers:
 security:
   - ApiKeyAuth: []
 paths:
+  /pyload/manual/task:
+    post:
+      operationId: pyloadManualTask
+      summary: Read the current owned manual image challenge
+      description: Trusted server-side gateway only. Disabled outside the isolated candidate runtime. Owner must be derived from signed user identity. No native package or task identifiers are exposed.
+      tags: [engines]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/PyloadManualScopeIn' }
+      responses:
+        '200':
+          description: Owner-bound manual challenge result; never cached
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/PyloadManualTaskOut' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '404': { description: Candidate or current owner-bound challenge unavailable }
+        '422': { description: Invalid request }
+        '503': { description: Challenge operation unavailable }
+  /pyload/manual/answer:
+    post:
+      operationId: pyloadManualAnswer
+      summary: Forward a human-entered response once
+      description: Trusted server-side gateway only. Disabled outside the isolated candidate runtime. Owner must be derived from signed user identity. No native package or task identifiers are exposed.
+      tags: [engines]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/PyloadManualAnswerIn' }
+      responses:
+        '200':
+          description: Owner-bound manual challenge result; never cached
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/PyloadManualAnswerOut' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '404': { description: Candidate or current owner-bound challenge unavailable }
+        '422': { description: Invalid request }
+        '503': { description: Challenge operation unavailable }
   /telegram/connection/status:
     post:
       operationId: telegramConnectionStatus
@@ -1233,6 +1275,1640 @@ components:
       in: header
       name: X-API-Key
   schemas:
+    PyloadManualScopeIn:
+      type: object
+      additionalProperties: false
+      required: [job_id, owner_id]
+      properties:
+        job_id: { type: string, pattern: '^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}      type: object
+      additionalProperties: false
+      required: [owner_id]
+      properties:
+        owner_id: { type: [string, 'null'], minLength: 1, maxLength: 255, description: Explicit null is the trusted instance administrator scope. }
+    TelegramEligibilityIn:
+      type: object
+      additionalProperties: false
+      required: [owner_id, url]
+      properties:
+        owner_id: { type: [string, 'null'], minLength: 1, maxLength: 255 }
+        url: { type: string, minLength: 8, maxLength: 4096 }
+    TelegramEligibilityOut:
+      type: object
+      required: [required]
+      properties:
+        required: { type: boolean }
+    TelegramStartIn:
+      type: object
+      additionalProperties: false
+      required: [owner_id, api_id, api_hash, phone]
+      properties:
+        owner_id: { type: [string, 'null'], minLength: 1, maxLength: 255 }
+        api_id: { type: integer, minimum: 1, maximum: 2147483647 }
+        api_hash: { type: string, format: password, minLength: 32, maxLength: 32, writeOnly: true }
+        phone: { type: string, format: password, minLength: 8, maxLength: 16, writeOnly: true }
+    TelegramCompleteIn:
+      type: object
+      additionalProperties: false
+      required: [owner_id]
+      properties:
+        owner_id: { type: [string, 'null'], minLength: 1, maxLength: 255 }
+        code: { type: [string, 'null'], format: password, minLength: 4, maxLength: 10, writeOnly: true }
+        password: { type: [string, 'null'], format: password, minLength: 1, maxLength: 256, writeOnly: true }
+      oneOf:
+        - required: [code]
+          properties:
+            code: { type: string }
+            password: { type: 'null' }
+        - required: [password]
+          properties:
+            password: { type: string }
+            code: { type: 'null' }
+    TelegramConnectionView:
+      type: object
+      required: [configured, pending]
+      properties:
+        configured: { type: boolean, description: Own encrypted row exists; not a current authorization guarantee. }
+        pending: { type: [string, 'null'], enum: [code_required, password_required, null] }
+    TelegramPhaseOut:
+      type: object
+      required: [phase]
+      properties:
+        phase: { type: string, enum: [code_required, password_required, connected] }
+    TelegramCancelOut:
+      type: object
+      required: [cancelled]
+      properties:
+        cancelled: { type: boolean }
+    TelegramDisconnectOut:
+      type: object
+      required: [removed, remote_revoked]
+      properties:
+        removed: { type: boolean }
+        remote_revoked: { type: [boolean, 'null'], description: Null if no own session existed; false means review Telegram Devices. }
+    PreviewEntryOut:
+      type: object
+      additionalProperties: false
+      required: [thumbnail, duration, timestamp, release_timestamp, upload_date, live_status, is_live, index, id, title]
+      properties:
+        thumbnail: { type: [string, 'null'] }
+        duration: { type: [number, 'null'] }
+        timestamp: { type: [number, 'null'] }
+        release_timestamp: { type: [number, 'null'] }
+        upload_date: { type: [string, 'null'] }
+        live_status: { type: [string, 'null'] }
+        is_live: { type: [boolean, 'null'] }
+        index: { type: integer, minimum: 1 }
+        id: { type: string }
+        title: { type: string }
+        selection_id: { type: [string, 'null'], pattern: '^[a-f0-9]{64}$', default: null }
+        chapter_source: { type: [string, 'null'], maxLength: 100, default: null, description: Canonical public chapter page; not an actual media URL or selection identity. }
+        chapter_page_count: { type: [integer, 'null'], minimum: 1, default: null }
+        size_bytes: { type: [integer, 'null'], minimum: 0, default: null }
+        size_estimate_bytes: { type: [integer, 'null'], minimum: 0, default: null }
+    PreviewFormatOut:
+      type: object
+      additionalProperties: false
+      required: [format_id, ext, resolution, vcodec, acodec, filesize]
+      properties:
+        format_id: { type: string }
+        ext: { type: string }
+        resolution: { type: string }
+        vcodec: { type: string }
+        acodec: { type: string }
+        filesize: { type: [integer, 'null'] }
+    MediaPreviewOut:
+      type: object
+      additionalProperties: false
+      required: [thumbnail, duration, timestamp, release_timestamp, upload_date, live_status, is_live, title, id, extractor, kind, entry_count, entries, formats, subtitle_languages, offset, max_entries, ordering, has_more, next_offset]
+      properties:
+        thumbnail: { type: [string, 'null'] }
+        duration: { type: [number, 'null'] }
+        timestamp: { type: [number, 'null'] }
+        release_timestamp: { type: [number, 'null'] }
+        upload_date: { type: [string, 'null'] }
+        live_status: { type: [string, 'null'] }
+        is_live: { type: [boolean, 'null'] }
+        title: { type: string }
+        id: { type: string }
+        extractor: { type: string }
+        recording_engine: { type: [string, 'null'], enum: [streamlink, null], description: Present only for an enabled recording engine and a positively identified live provider page. }
+        bbdown_engine: { type: [string, 'null'], enum: [bbdown, null], description: Present only for an enabled BBDown engine and a playlist whose same-video page indices were verified. }
+        playlist_media_kind: { type: [string, 'null'], enum: [audio, null], description: Audio only when every entry in the complete playlist has affirmative audio-only codec evidence. }
+        kind: { type: string, enum: [playlist, video, original, chapters] }
+        original_item_count: { type: [integer, 'null'], minimum: 1, maximum: 20, description: Present only for an original-attachment fallback; not a playlist selection. }
+        entry_count: { type: [integer, 'null'], minimum: 0 }
+        entries: { type: array, items: { $ref: '#/components/schemas/PreviewEntryOut' } }
+        formats: { type: array, items: { $ref: '#/components/schemas/PreviewFormatOut' } }
+        subtitle_languages: { type: array, items: { type: string } }
+        offset: { type: integer, minimum: 0 }
+        max_entries: { type: integer, minimum: 1, maximum: 100 }
+        ordering: { type: string, enum: [source] }
+        has_more: { type: boolean }
+        next_offset: { type: [integer, 'null'], minimum: 0 }
+        size_bytes: { type: [integer, 'null'], minimum: 0, default: null }
+        size_estimate_bytes: { type: [integer, 'null'], minimum: 0, default: null }
+    TorrentManifestFileOut:
+      type: object
+      additionalProperties: false
+      required: [index, path, name, size_bytes]
+      properties:
+        index: { type: integer, minimum: 1 }
+        path: { type: string }
+        name: { type: string }
+        size_bytes: { type: integer, minimum: 0 }
+    TorrentManifestOut:
+      type: object
+      additionalProperties: false
+      required: [file_count, files]
+      properties:
+        file_count: { type: integer, minimum: 0 }
+        files: { type: array, items: { $ref: '#/components/schemas/TorrentManifestFileOut' } }
+        torrent_metadata_sha256: { type: [string, 'null'], pattern: '^[a-f0-9]{64}$', description: 'SHA-256 of verified remote torrent metadata' }
+    PreviewFailure:
+      type: object
+      required: [detail, reason_code]
+      properties:
+        detail:
+          description: Unchanged human-readable error or FastAPI validation detail.
+          anyOf:
+            - { type: string }
+            - { type: array, items: { type: object } }
+        reason_code:
+          type: string
+          enum: [malformed_link, unsupported_domain, item_not_found, not_media, could_not_check, cookie_auth_required]
+    EnginePolicyIn:
+      type: object
+      required: [enabled]
+      additionalProperties: false
+      properties:
+        enabled: { type: boolean }
+    EnginePolicyOut:
+      type: object
+      required: [engine, enabled]
+      properties:
+        engine: { type: string, enum: [yt-dlp, aria2c, gallery-dl, generic, you-get, svtplay-dl, get-sauce, streamlink, n-m3u8dl-re, bbdown] }
+        enabled: { type: boolean }
+    EngineStatusOut:
+      type: object
+      required: [name, label, role, priority, available, installed, version, defaults, url_schemes]
+      properties:
+        name: { type: string, enum: [yt-dlp, aria2c, gallery-dl, generic, you-get, svtplay-dl, get-sauce, streamlink, n-m3u8dl-re, bbdown] }
+        label: { type: string }
+        role: { type: string }
+        priority: { type: string }
+        available: { type: boolean }
+        enabled: { type: boolean, default: true }
+        installed: { type: boolean }
+        version: { type: [string, 'null'] }
+        defaults: { type: object, additionalProperties: true }
+        url_schemes: { type: array, items: { type: string } }
+    EngineOptionFieldOut:
+      type: object
+      required: [key, label, category, type, description]
+      properties:
+        key: { type: string }
+        label: { type: string }
+        category: { type: string }
+        type: { type: string }
+        description: { type: string }
+        minimum: { type: [integer, 'null'], default: null }
+        maximum: { type: [integer, 'null'], default: null }
+        choices: { type: [array, 'null'], items: { type: string }, default: null }
+    EngineOptionsOut:
+      type: object
+      required: [engine, fields]
+      properties:
+        engine: { type: string, enum: [yt-dlp, aria2c, gallery-dl, generic, you-get, svtplay-dl, get-sauce, streamlink, n-m3u8dl-re, bbdown] }
+        fields: { type: array, items: { $ref: '#/components/schemas/EngineOptionFieldOut' } }
+        capabilities: { type: array, items: { type: string }, description: Optional engine capabilities advertised by the server. }
+    EngineSettingsOut:
+      type: object
+      required: [engine, settings]
+      properties:
+        engine: { type: string, enum: [yt-dlp, aria2c, gallery-dl, generic, you-get, svtplay-dl, get-sauce, streamlink, n-m3u8dl-re, bbdown] }
+        settings: { type: object, additionalProperties: true }
+    BackgroundServiceSettingsOut:
+      type: object
+      required: [engine, settings, state, service_error, activation_available]
+      properties:
+        engine: { type: string, enum: [cobalt, pyload] }
+        settings:
+          type: object
+          additionalProperties: false
+          required: [mode]
+          properties:
+            mode: { type: string, enum: ['off', always, on-demand] }
+        state: { type: string, enum: [stopped, starting, running, stopping] }
+        service_error: { type: [string, 'null'] }
+        activation_available: { type: boolean, description: Installation capability only; not a provider or health attestation }
+    ProvidedCookieOut:
+      type: object
+      required: [hostname, stored]
+      properties:
+        hostname: { type: string }
+        stored: { type: boolean }
+    ProvidedCookieDeletedOut:
+      type: object
+      required: [hostname, deleted]
+      properties:
+        hostname: { type: string }
+        deleted: { type: boolean }
+    CookieFileOut:
+      type: object
+      required: [filename, size_bytes]
+      properties:
+        filename: { type: string }
+        size_bytes: { type: integer, minimum: 0 }
+        authentication_status:
+          type: string
+          enum: [expired_or_invalid, valid]
+          description: Evidence for the current encrypted generation only. Negative evidence takes precedence. Valid means successful protected-link comparison, not universal validity. Absence means untested.
+    CookieUploadedOut:
+      type: object
+      required: [filename, size_bytes, stored]
+      properties:
+        filename: { type: string }
+        size_bytes: { type: integer, minimum: 0 }
+        stored: { type: boolean }
+    CookieDeletedOut:
+      type: object
+      required: [deleted, filename]
+      properties:
+        deleted: { type: boolean }
+        filename: { type: string }
+    DeliveryTestOut:
+      type: object
+      required: [mode, verified, cleaned_up, message]
+      properties:
+        mode: { type: string, enum: [local, webdav] }
+        verified: { type: boolean }
+        cleaned_up: { type: boolean }
+        message: { type: string }
+    DeliverySettingsOut:
+      type: object
+      required: [mode, folder, password_configured]
+      properties:
+        mode: { type: string, enum: [local, webdav] }
+        folder: { type: string }
+        password_configured: { type: boolean }
+        webdav_url: { type: [string, 'null'], default: null }
+        username: { type: [string, 'null'], default: null }
+    CookieRemedyOut:
+      type: object
+      required: [required]
+      properties:
+        required: { type: boolean }
+    JobOut:
+      type: object
+      required: [id, url, engine, status, pause_capability, overrides, progress, output_files, log_text, error, cancel_requested, created_at, updated_at, finished_at]
+      properties:
+        id: { type: string }
+        url: { type: string }
+        owner_id: { type: [string, 'null'], default: null }
+        delivery_subfolder: { type: [string, 'null'], default: null, description: One-off subfolder under the configured standalone destination. }
+        engine: { type: string }
+        output_engine:
+          anyOf:
+            - { type: string, enum: [yt-dlp, aria2c, gallery-dl, generic, you-get, svtplay-dl, get-sauce, streamlink, n-m3u8dl-re, bbdown, cobalt] }
+            - { type: 'null' }
+          default: null
+          description: Alternate engine that produced verified download output, if any; not a selectable engine.
+        status: { type: string, description: Includes paused for a suspended live aria2 transfer. }
+        pause_capability: { type: object, additionalProperties: true, description: 'Per-job can_pause boolean, can_resume boolean, and reason string or null.' }
+        overrides: { type: object, additionalProperties: true }
+        progress: { type: object, additionalProperties: true }
+        output_files: { type: array, items: { type: object, additionalProperties: true } }
+        log_text: { type: string }
+        error: { type: [string, 'null'] }
+        failure_reason:
+          anyOf:
+            - { type: string, enum: [cookie_auth_required] }
+            - { type: 'null' }
+          default: null
+          description: Safe typed remedy for the current failed attempt; null otherwise or for legacy records.
+        cancel_requested: { type: boolean }
+        stop_requested: { type: boolean, default: false }
+        can_stop: { type: boolean, default: false }
+        created_at: { type: string, format: date-time }
+        updated_at: { type: string, format: date-time }
+        finished_at: { type: [string, 'null'], format: date-time }
+    JobBatchOut:
+      type: object
+      required: [created, jobs]
+      properties:
+        created: { type: integer }
+        jobs: { type: array, items: { $ref: '#/components/schemas/JobOut' } }
+    JobCreate:
+      type: object
+      required: [url]
+      properties:
+        url: { type: string, minLength: 8, maxLength: 4096 }
+        engine: { type: string, enum: [auto, yt-dlp, aria2c, gallery-dl, generic, you-get, svtplay-dl, get-sauce, streamlink, n-m3u8dl-re, bbdown, telegram], default: auto, description: Telegram is explicit guarded candidate only and unavailable by default. }
+        preset_id: { type: [string, 'null'], maxLength: 36, default: null }
+        overrides:
+          type: object
+          additionalProperties: true
+          description: Per-job engine options. For gallery-dl only, gallery_items is a one-based source-order file index/range string (e.g. 1,3-5). Not valid in presets or global settings; rejects conflicting extractor settings and incomplete output. Does not guarantee immutable remote file identity. Alternatively, gallery_item_ids accepts 1–200 unique SHA-256 selection_id values returned by gallery-dl preview; current extractor URLs must match during actual download. The URLs may change and remote bytes are not immutable. With selected chapter identities only, gallery_pack_cbz=true requests one verified CBZ for an exact public MangaDex chapter URL. Never accepted as a saved default or with index selection, cookies, proxy or custom extraction options. Capability selected-chapter-cbz-v1 is advertised by gallery-dl options.
+        delivery_subfolder: { type: [string, 'null'], maxLength: 100, default: null, description: Standalone jobs only; one safe folder name inside the administrator-configured delivery target. }
+        owner_id: { type: [string, 'null'], minLength: 1, maxLength: 255, pattern: '^[^/\\\\\x00-\x1f]+$', default: null }
+        delivery: { type: [object, 'null'], additionalProperties: true, default: null }
+        submission_id:
+          type: [string, 'null']
+          minLength: 36
+          maxLength: 36
+          pattern: '^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$'
+          default: null
+          description: Owner-scoped idempotency key, only for signed Nextcloud submissions.
+    JobBatchCreate:
+      type: object
+      required: [items]
+      properties:
+        items:
+          type: array
+          minItems: 1
+          maxItems: 50
+          items: { $ref: '#/components/schemas/JobCreate' }
+    PresetInput:
+      type: object
+      required: [name, engine]
+      properties:
+        name: { type: string, minLength: 1, maxLength: 120 }
+        engine: { type: string, enum: [yt-dlp, aria2c, gallery-dl, generic, you-get, svtplay-dl, get-sauce, streamlink, n-m3u8dl-re, bbdown] }
+        settings: { type: object, additionalProperties: true }
+        description: { type: string, maxLength: 1000, default: '' }
+        is_shared: { type: boolean, default: false, description: Administrator opt-in; makes a safe preset available to entitled Nextcloud users. }
+    EngineRuleOrderInput:
+      type: object
+      required: [ids]
+      properties:
+        ids:
+          type: array
+          minItems: 1
+          maxItems: 1001
+          items: { type: string }
+    EngineRuleOut:
+      type: object
+      required: [id, host_suffix, path_prefix, engine, priority, enabled, description]
+      properties:
+        id: { type: string, format: uuid }
+        host_suffix: { type: string }
+        path_prefix: { type: string }
+        engine: { type: string }
+        priority: { type: integer, minimum: 0, maximum: 1000 }
+        enabled: { type: boolean }
+        description: { type: string }
+        created_at: { type: string, format: date-time }
+        updated_at: { type: string, format: date-time }
+    EngineRuleInput:
+      type: object
+      required: [host_suffix, engine]
+      properties:
+        host_suffix: { type: string, minLength: 3, maxLength: 255, description: Hostname suffix without scheme or wildcard. Matches the exact host and its subdomains. }
+        path_prefix: { type: string, maxLength: 1024, default: / }
+        engine: { type: string, enum: [yt-dlp, aria2c, gallery-dl, generic, you-get, svtplay-dl, get-sauce, streamlink, n-m3u8dl-re, bbdown] }
+        priority: { type: integer, minimum: 0, maximum: 1000, default: 100 }
+        enabled: { type: boolean, default: true }
+        description: { type: string, maxLength: 255, default: '' }
+    EngineSettingsInput:
+      type: object
+      properties:
+        settings: { type: object, additionalProperties: true }
+    DeliverySettingsInput:
+      type: object
+      properties:
+        mode: { type: string, enum: [local, webdav], default: local }
+        webdav_url: { type: [string, 'null'], maxLength: 2048, default: null }
+        username: { type: [string, 'null'], maxLength: 255, default: null }
+        app_password: { type: [string, 'null'], maxLength: 1024, default: null, description: Write-only. Stored encrypted on the service. }
+        folder: { type: string, maxLength: 512, default: Downloader }
+ }
+        owner_id: { type: string, minLength: 1, maxLength: 255 }
+    PyloadManualAnswerIn:
+      type: object
+      additionalProperties: false
+      required: [job_id, owner_id, verification_id, answer]
+      properties:
+        job_id: { type: string, pattern: '^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}      type: object
+      additionalProperties: false
+      required: [owner_id]
+      properties:
+        owner_id: { type: [string, 'null'], minLength: 1, maxLength: 255, description: Explicit null is the trusted instance administrator scope. }
+    TelegramEligibilityIn:
+      type: object
+      additionalProperties: false
+      required: [owner_id, url]
+      properties:
+        owner_id: { type: [string, 'null'], minLength: 1, maxLength: 255 }
+        url: { type: string, minLength: 8, maxLength: 4096 }
+    TelegramEligibilityOut:
+      type: object
+      required: [required]
+      properties:
+        required: { type: boolean }
+    TelegramStartIn:
+      type: object
+      additionalProperties: false
+      required: [owner_id, api_id, api_hash, phone]
+      properties:
+        owner_id: { type: [string, 'null'], minLength: 1, maxLength: 255 }
+        api_id: { type: integer, minimum: 1, maximum: 2147483647 }
+        api_hash: { type: string, format: password, minLength: 32, maxLength: 32, writeOnly: true }
+        phone: { type: string, format: password, minLength: 8, maxLength: 16, writeOnly: true }
+    TelegramCompleteIn:
+      type: object
+      additionalProperties: false
+      required: [owner_id]
+      properties:
+        owner_id: { type: [string, 'null'], minLength: 1, maxLength: 255 }
+        code: { type: [string, 'null'], format: password, minLength: 4, maxLength: 10, writeOnly: true }
+        password: { type: [string, 'null'], format: password, minLength: 1, maxLength: 256, writeOnly: true }
+      oneOf:
+        - required: [code]
+          properties:
+            code: { type: string }
+            password: { type: 'null' }
+        - required: [password]
+          properties:
+            password: { type: string }
+            code: { type: 'null' }
+    TelegramConnectionView:
+      type: object
+      required: [configured, pending]
+      properties:
+        configured: { type: boolean, description: Own encrypted row exists; not a current authorization guarantee. }
+        pending: { type: [string, 'null'], enum: [code_required, password_required, null] }
+    TelegramPhaseOut:
+      type: object
+      required: [phase]
+      properties:
+        phase: { type: string, enum: [code_required, password_required, connected] }
+    TelegramCancelOut:
+      type: object
+      required: [cancelled]
+      properties:
+        cancelled: { type: boolean }
+    TelegramDisconnectOut:
+      type: object
+      required: [removed, remote_revoked]
+      properties:
+        removed: { type: boolean }
+        remote_revoked: { type: [boolean, 'null'], description: Null if no own session existed; false means review Telegram Devices. }
+    PreviewEntryOut:
+      type: object
+      additionalProperties: false
+      required: [thumbnail, duration, timestamp, release_timestamp, upload_date, live_status, is_live, index, id, title]
+      properties:
+        thumbnail: { type: [string, 'null'] }
+        duration: { type: [number, 'null'] }
+        timestamp: { type: [number, 'null'] }
+        release_timestamp: { type: [number, 'null'] }
+        upload_date: { type: [string, 'null'] }
+        live_status: { type: [string, 'null'] }
+        is_live: { type: [boolean, 'null'] }
+        index: { type: integer, minimum: 1 }
+        id: { type: string }
+        title: { type: string }
+        selection_id: { type: [string, 'null'], pattern: '^[a-f0-9]{64}$', default: null }
+        chapter_source: { type: [string, 'null'], maxLength: 100, default: null, description: Canonical public chapter page; not an actual media URL or selection identity. }
+        chapter_page_count: { type: [integer, 'null'], minimum: 1, default: null }
+        size_bytes: { type: [integer, 'null'], minimum: 0, default: null }
+        size_estimate_bytes: { type: [integer, 'null'], minimum: 0, default: null }
+    PreviewFormatOut:
+      type: object
+      additionalProperties: false
+      required: [format_id, ext, resolution, vcodec, acodec, filesize]
+      properties:
+        format_id: { type: string }
+        ext: { type: string }
+        resolution: { type: string }
+        vcodec: { type: string }
+        acodec: { type: string }
+        filesize: { type: [integer, 'null'] }
+    MediaPreviewOut:
+      type: object
+      additionalProperties: false
+      required: [thumbnail, duration, timestamp, release_timestamp, upload_date, live_status, is_live, title, id, extractor, kind, entry_count, entries, formats, subtitle_languages, offset, max_entries, ordering, has_more, next_offset]
+      properties:
+        thumbnail: { type: [string, 'null'] }
+        duration: { type: [number, 'null'] }
+        timestamp: { type: [number, 'null'] }
+        release_timestamp: { type: [number, 'null'] }
+        upload_date: { type: [string, 'null'] }
+        live_status: { type: [string, 'null'] }
+        is_live: { type: [boolean, 'null'] }
+        title: { type: string }
+        id: { type: string }
+        extractor: { type: string }
+        recording_engine: { type: [string, 'null'], enum: [streamlink, null], description: Present only for an enabled recording engine and a positively identified live provider page. }
+        bbdown_engine: { type: [string, 'null'], enum: [bbdown, null], description: Present only for an enabled BBDown engine and a playlist whose same-video page indices were verified. }
+        playlist_media_kind: { type: [string, 'null'], enum: [audio, null], description: Audio only when every entry in the complete playlist has affirmative audio-only codec evidence. }
+        kind: { type: string, enum: [playlist, video, original, chapters] }
+        original_item_count: { type: [integer, 'null'], minimum: 1, maximum: 20, description: Present only for an original-attachment fallback; not a playlist selection. }
+        entry_count: { type: [integer, 'null'], minimum: 0 }
+        entries: { type: array, items: { $ref: '#/components/schemas/PreviewEntryOut' } }
+        formats: { type: array, items: { $ref: '#/components/schemas/PreviewFormatOut' } }
+        subtitle_languages: { type: array, items: { type: string } }
+        offset: { type: integer, minimum: 0 }
+        max_entries: { type: integer, minimum: 1, maximum: 100 }
+        ordering: { type: string, enum: [source] }
+        has_more: { type: boolean }
+        next_offset: { type: [integer, 'null'], minimum: 0 }
+        size_bytes: { type: [integer, 'null'], minimum: 0, default: null }
+        size_estimate_bytes: { type: [integer, 'null'], minimum: 0, default: null }
+    TorrentManifestFileOut:
+      type: object
+      additionalProperties: false
+      required: [index, path, name, size_bytes]
+      properties:
+        index: { type: integer, minimum: 1 }
+        path: { type: string }
+        name: { type: string }
+        size_bytes: { type: integer, minimum: 0 }
+    TorrentManifestOut:
+      type: object
+      additionalProperties: false
+      required: [file_count, files]
+      properties:
+        file_count: { type: integer, minimum: 0 }
+        files: { type: array, items: { $ref: '#/components/schemas/TorrentManifestFileOut' } }
+        torrent_metadata_sha256: { type: [string, 'null'], pattern: '^[a-f0-9]{64}$', description: 'SHA-256 of verified remote torrent metadata' }
+    PreviewFailure:
+      type: object
+      required: [detail, reason_code]
+      properties:
+        detail:
+          description: Unchanged human-readable error or FastAPI validation detail.
+          anyOf:
+            - { type: string }
+            - { type: array, items: { type: object } }
+        reason_code:
+          type: string
+          enum: [malformed_link, unsupported_domain, item_not_found, not_media, could_not_check, cookie_auth_required]
+    EnginePolicyIn:
+      type: object
+      required: [enabled]
+      additionalProperties: false
+      properties:
+        enabled: { type: boolean }
+    EnginePolicyOut:
+      type: object
+      required: [engine, enabled]
+      properties:
+        engine: { type: string, enum: [yt-dlp, aria2c, gallery-dl, generic, you-get, svtplay-dl, get-sauce, streamlink, n-m3u8dl-re, bbdown] }
+        enabled: { type: boolean }
+    EngineStatusOut:
+      type: object
+      required: [name, label, role, priority, available, installed, version, defaults, url_schemes]
+      properties:
+        name: { type: string, enum: [yt-dlp, aria2c, gallery-dl, generic, you-get, svtplay-dl, get-sauce, streamlink, n-m3u8dl-re, bbdown] }
+        label: { type: string }
+        role: { type: string }
+        priority: { type: string }
+        available: { type: boolean }
+        enabled: { type: boolean, default: true }
+        installed: { type: boolean }
+        version: { type: [string, 'null'] }
+        defaults: { type: object, additionalProperties: true }
+        url_schemes: { type: array, items: { type: string } }
+    EngineOptionFieldOut:
+      type: object
+      required: [key, label, category, type, description]
+      properties:
+        key: { type: string }
+        label: { type: string }
+        category: { type: string }
+        type: { type: string }
+        description: { type: string }
+        minimum: { type: [integer, 'null'], default: null }
+        maximum: { type: [integer, 'null'], default: null }
+        choices: { type: [array, 'null'], items: { type: string }, default: null }
+    EngineOptionsOut:
+      type: object
+      required: [engine, fields]
+      properties:
+        engine: { type: string, enum: [yt-dlp, aria2c, gallery-dl, generic, you-get, svtplay-dl, get-sauce, streamlink, n-m3u8dl-re, bbdown] }
+        fields: { type: array, items: { $ref: '#/components/schemas/EngineOptionFieldOut' } }
+        capabilities: { type: array, items: { type: string }, description: Optional engine capabilities advertised by the server. }
+    EngineSettingsOut:
+      type: object
+      required: [engine, settings]
+      properties:
+        engine: { type: string, enum: [yt-dlp, aria2c, gallery-dl, generic, you-get, svtplay-dl, get-sauce, streamlink, n-m3u8dl-re, bbdown] }
+        settings: { type: object, additionalProperties: true }
+    BackgroundServiceSettingsOut:
+      type: object
+      required: [engine, settings, state, service_error, activation_available]
+      properties:
+        engine: { type: string, enum: [cobalt, pyload] }
+        settings:
+          type: object
+          additionalProperties: false
+          required: [mode]
+          properties:
+            mode: { type: string, enum: ['off', always, on-demand] }
+        state: { type: string, enum: [stopped, starting, running, stopping] }
+        service_error: { type: [string, 'null'] }
+        activation_available: { type: boolean, description: Installation capability only; not a provider or health attestation }
+    ProvidedCookieOut:
+      type: object
+      required: [hostname, stored]
+      properties:
+        hostname: { type: string }
+        stored: { type: boolean }
+    ProvidedCookieDeletedOut:
+      type: object
+      required: [hostname, deleted]
+      properties:
+        hostname: { type: string }
+        deleted: { type: boolean }
+    CookieFileOut:
+      type: object
+      required: [filename, size_bytes]
+      properties:
+        filename: { type: string }
+        size_bytes: { type: integer, minimum: 0 }
+        authentication_status:
+          type: string
+          enum: [expired_or_invalid, valid]
+          description: Evidence for the current encrypted generation only. Negative evidence takes precedence. Valid means successful protected-link comparison, not universal validity. Absence means untested.
+    CookieUploadedOut:
+      type: object
+      required: [filename, size_bytes, stored]
+      properties:
+        filename: { type: string }
+        size_bytes: { type: integer, minimum: 0 }
+        stored: { type: boolean }
+    CookieDeletedOut:
+      type: object
+      required: [deleted, filename]
+      properties:
+        deleted: { type: boolean }
+        filename: { type: string }
+    DeliveryTestOut:
+      type: object
+      required: [mode, verified, cleaned_up, message]
+      properties:
+        mode: { type: string, enum: [local, webdav] }
+        verified: { type: boolean }
+        cleaned_up: { type: boolean }
+        message: { type: string }
+    DeliverySettingsOut:
+      type: object
+      required: [mode, folder, password_configured]
+      properties:
+        mode: { type: string, enum: [local, webdav] }
+        folder: { type: string }
+        password_configured: { type: boolean }
+        webdav_url: { type: [string, 'null'], default: null }
+        username: { type: [string, 'null'], default: null }
+    CookieRemedyOut:
+      type: object
+      required: [required]
+      properties:
+        required: { type: boolean }
+    JobOut:
+      type: object
+      required: [id, url, engine, status, pause_capability, overrides, progress, output_files, log_text, error, cancel_requested, created_at, updated_at, finished_at]
+      properties:
+        id: { type: string }
+        url: { type: string }
+        owner_id: { type: [string, 'null'], default: null }
+        delivery_subfolder: { type: [string, 'null'], default: null, description: One-off subfolder under the configured standalone destination. }
+        engine: { type: string }
+        output_engine:
+          anyOf:
+            - { type: string, enum: [yt-dlp, aria2c, gallery-dl, generic, you-get, svtplay-dl, get-sauce, streamlink, n-m3u8dl-re, bbdown, cobalt] }
+            - { type: 'null' }
+          default: null
+          description: Alternate engine that produced verified download output, if any; not a selectable engine.
+        status: { type: string, description: Includes paused for a suspended live aria2 transfer. }
+        pause_capability: { type: object, additionalProperties: true, description: 'Per-job can_pause boolean, can_resume boolean, and reason string or null.' }
+        overrides: { type: object, additionalProperties: true }
+        progress: { type: object, additionalProperties: true }
+        output_files: { type: array, items: { type: object, additionalProperties: true } }
+        log_text: { type: string }
+        error: { type: [string, 'null'] }
+        failure_reason:
+          anyOf:
+            - { type: string, enum: [cookie_auth_required] }
+            - { type: 'null' }
+          default: null
+          description: Safe typed remedy for the current failed attempt; null otherwise or for legacy records.
+        cancel_requested: { type: boolean }
+        stop_requested: { type: boolean, default: false }
+        can_stop: { type: boolean, default: false }
+        created_at: { type: string, format: date-time }
+        updated_at: { type: string, format: date-time }
+        finished_at: { type: [string, 'null'], format: date-time }
+    JobBatchOut:
+      type: object
+      required: [created, jobs]
+      properties:
+        created: { type: integer }
+        jobs: { type: array, items: { $ref: '#/components/schemas/JobOut' } }
+    JobCreate:
+      type: object
+      required: [url]
+      properties:
+        url: { type: string, minLength: 8, maxLength: 4096 }
+        engine: { type: string, enum: [auto, yt-dlp, aria2c, gallery-dl, generic, you-get, svtplay-dl, get-sauce, streamlink, n-m3u8dl-re, bbdown, telegram], default: auto, description: Telegram is explicit guarded candidate only and unavailable by default. }
+        preset_id: { type: [string, 'null'], maxLength: 36, default: null }
+        overrides:
+          type: object
+          additionalProperties: true
+          description: Per-job engine options. For gallery-dl only, gallery_items is a one-based source-order file index/range string (e.g. 1,3-5). Not valid in presets or global settings; rejects conflicting extractor settings and incomplete output. Does not guarantee immutable remote file identity. Alternatively, gallery_item_ids accepts 1–200 unique SHA-256 selection_id values returned by gallery-dl preview; current extractor URLs must match during actual download. The URLs may change and remote bytes are not immutable. With selected chapter identities only, gallery_pack_cbz=true requests one verified CBZ for an exact public MangaDex chapter URL. Never accepted as a saved default or with index selection, cookies, proxy or custom extraction options. Capability selected-chapter-cbz-v1 is advertised by gallery-dl options.
+        delivery_subfolder: { type: [string, 'null'], maxLength: 100, default: null, description: Standalone jobs only; one safe folder name inside the administrator-configured delivery target. }
+        owner_id: { type: [string, 'null'], minLength: 1, maxLength: 255, pattern: '^[^/\\\\\x00-\x1f]+$', default: null }
+        delivery: { type: [object, 'null'], additionalProperties: true, default: null }
+        submission_id:
+          type: [string, 'null']
+          minLength: 36
+          maxLength: 36
+          pattern: '^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$'
+          default: null
+          description: Owner-scoped idempotency key, only for signed Nextcloud submissions.
+    JobBatchCreate:
+      type: object
+      required: [items]
+      properties:
+        items:
+          type: array
+          minItems: 1
+          maxItems: 50
+          items: { $ref: '#/components/schemas/JobCreate' }
+    PresetInput:
+      type: object
+      required: [name, engine]
+      properties:
+        name: { type: string, minLength: 1, maxLength: 120 }
+        engine: { type: string, enum: [yt-dlp, aria2c, gallery-dl, generic, you-get, svtplay-dl, get-sauce, streamlink, n-m3u8dl-re, bbdown] }
+        settings: { type: object, additionalProperties: true }
+        description: { type: string, maxLength: 1000, default: '' }
+        is_shared: { type: boolean, default: false, description: Administrator opt-in; makes a safe preset available to entitled Nextcloud users. }
+    EngineRuleOrderInput:
+      type: object
+      required: [ids]
+      properties:
+        ids:
+          type: array
+          minItems: 1
+          maxItems: 1001
+          items: { type: string }
+    EngineRuleOut:
+      type: object
+      required: [id, host_suffix, path_prefix, engine, priority, enabled, description]
+      properties:
+        id: { type: string, format: uuid }
+        host_suffix: { type: string }
+        path_prefix: { type: string }
+        engine: { type: string }
+        priority: { type: integer, minimum: 0, maximum: 1000 }
+        enabled: { type: boolean }
+        description: { type: string }
+        created_at: { type: string, format: date-time }
+        updated_at: { type: string, format: date-time }
+    EngineRuleInput:
+      type: object
+      required: [host_suffix, engine]
+      properties:
+        host_suffix: { type: string, minLength: 3, maxLength: 255, description: Hostname suffix without scheme or wildcard. Matches the exact host and its subdomains. }
+        path_prefix: { type: string, maxLength: 1024, default: / }
+        engine: { type: string, enum: [yt-dlp, aria2c, gallery-dl, generic, you-get, svtplay-dl, get-sauce, streamlink, n-m3u8dl-re, bbdown] }
+        priority: { type: integer, minimum: 0, maximum: 1000, default: 100 }
+        enabled: { type: boolean, default: true }
+        description: { type: string, maxLength: 255, default: '' }
+    EngineSettingsInput:
+      type: object
+      properties:
+        settings: { type: object, additionalProperties: true }
+    DeliverySettingsInput:
+      type: object
+      properties:
+        mode: { type: string, enum: [local, webdav], default: local }
+        webdav_url: { type: [string, 'null'], maxLength: 2048, default: null }
+        username: { type: [string, 'null'], maxLength: 255, default: null }
+        app_password: { type: [string, 'null'], maxLength: 1024, default: null, description: Write-only. Stored encrypted on the service. }
+        folder: { type: string, maxLength: 512, default: Downloader }
+ }
+        owner_id: { type: string, minLength: 1, maxLength: 255 }
+        verification_id: { type: string, pattern: '^[0-9a-f]{32}      type: object
+      additionalProperties: false
+      required: [owner_id]
+      properties:
+        owner_id: { type: [string, 'null'], minLength: 1, maxLength: 255, description: Explicit null is the trusted instance administrator scope. }
+    TelegramEligibilityIn:
+      type: object
+      additionalProperties: false
+      required: [owner_id, url]
+      properties:
+        owner_id: { type: [string, 'null'], minLength: 1, maxLength: 255 }
+        url: { type: string, minLength: 8, maxLength: 4096 }
+    TelegramEligibilityOut:
+      type: object
+      required: [required]
+      properties:
+        required: { type: boolean }
+    TelegramStartIn:
+      type: object
+      additionalProperties: false
+      required: [owner_id, api_id, api_hash, phone]
+      properties:
+        owner_id: { type: [string, 'null'], minLength: 1, maxLength: 255 }
+        api_id: { type: integer, minimum: 1, maximum: 2147483647 }
+        api_hash: { type: string, format: password, minLength: 32, maxLength: 32, writeOnly: true }
+        phone: { type: string, format: password, minLength: 8, maxLength: 16, writeOnly: true }
+    TelegramCompleteIn:
+      type: object
+      additionalProperties: false
+      required: [owner_id]
+      properties:
+        owner_id: { type: [string, 'null'], minLength: 1, maxLength: 255 }
+        code: { type: [string, 'null'], format: password, minLength: 4, maxLength: 10, writeOnly: true }
+        password: { type: [string, 'null'], format: password, minLength: 1, maxLength: 256, writeOnly: true }
+      oneOf:
+        - required: [code]
+          properties:
+            code: { type: string }
+            password: { type: 'null' }
+        - required: [password]
+          properties:
+            password: { type: string }
+            code: { type: 'null' }
+    TelegramConnectionView:
+      type: object
+      required: [configured, pending]
+      properties:
+        configured: { type: boolean, description: Own encrypted row exists; not a current authorization guarantee. }
+        pending: { type: [string, 'null'], enum: [code_required, password_required, null] }
+    TelegramPhaseOut:
+      type: object
+      required: [phase]
+      properties:
+        phase: { type: string, enum: [code_required, password_required, connected] }
+    TelegramCancelOut:
+      type: object
+      required: [cancelled]
+      properties:
+        cancelled: { type: boolean }
+    TelegramDisconnectOut:
+      type: object
+      required: [removed, remote_revoked]
+      properties:
+        removed: { type: boolean }
+        remote_revoked: { type: [boolean, 'null'], description: Null if no own session existed; false means review Telegram Devices. }
+    PreviewEntryOut:
+      type: object
+      additionalProperties: false
+      required: [thumbnail, duration, timestamp, release_timestamp, upload_date, live_status, is_live, index, id, title]
+      properties:
+        thumbnail: { type: [string, 'null'] }
+        duration: { type: [number, 'null'] }
+        timestamp: { type: [number, 'null'] }
+        release_timestamp: { type: [number, 'null'] }
+        upload_date: { type: [string, 'null'] }
+        live_status: { type: [string, 'null'] }
+        is_live: { type: [boolean, 'null'] }
+        index: { type: integer, minimum: 1 }
+        id: { type: string }
+        title: { type: string }
+        selection_id: { type: [string, 'null'], pattern: '^[a-f0-9]{64}$', default: null }
+        chapter_source: { type: [string, 'null'], maxLength: 100, default: null, description: Canonical public chapter page; not an actual media URL or selection identity. }
+        chapter_page_count: { type: [integer, 'null'], minimum: 1, default: null }
+        size_bytes: { type: [integer, 'null'], minimum: 0, default: null }
+        size_estimate_bytes: { type: [integer, 'null'], minimum: 0, default: null }
+    PreviewFormatOut:
+      type: object
+      additionalProperties: false
+      required: [format_id, ext, resolution, vcodec, acodec, filesize]
+      properties:
+        format_id: { type: string }
+        ext: { type: string }
+        resolution: { type: string }
+        vcodec: { type: string }
+        acodec: { type: string }
+        filesize: { type: [integer, 'null'] }
+    MediaPreviewOut:
+      type: object
+      additionalProperties: false
+      required: [thumbnail, duration, timestamp, release_timestamp, upload_date, live_status, is_live, title, id, extractor, kind, entry_count, entries, formats, subtitle_languages, offset, max_entries, ordering, has_more, next_offset]
+      properties:
+        thumbnail: { type: [string, 'null'] }
+        duration: { type: [number, 'null'] }
+        timestamp: { type: [number, 'null'] }
+        release_timestamp: { type: [number, 'null'] }
+        upload_date: { type: [string, 'null'] }
+        live_status: { type: [string, 'null'] }
+        is_live: { type: [boolean, 'null'] }
+        title: { type: string }
+        id: { type: string }
+        extractor: { type: string }
+        recording_engine: { type: [string, 'null'], enum: [streamlink, null], description: Present only for an enabled recording engine and a positively identified live provider page. }
+        bbdown_engine: { type: [string, 'null'], enum: [bbdown, null], description: Present only for an enabled BBDown engine and a playlist whose same-video page indices were verified. }
+        playlist_media_kind: { type: [string, 'null'], enum: [audio, null], description: Audio only when every entry in the complete playlist has affirmative audio-only codec evidence. }
+        kind: { type: string, enum: [playlist, video, original, chapters] }
+        original_item_count: { type: [integer, 'null'], minimum: 1, maximum: 20, description: Present only for an original-attachment fallback; not a playlist selection. }
+        entry_count: { type: [integer, 'null'], minimum: 0 }
+        entries: { type: array, items: { $ref: '#/components/schemas/PreviewEntryOut' } }
+        formats: { type: array, items: { $ref: '#/components/schemas/PreviewFormatOut' } }
+        subtitle_languages: { type: array, items: { type: string } }
+        offset: { type: integer, minimum: 0 }
+        max_entries: { type: integer, minimum: 1, maximum: 100 }
+        ordering: { type: string, enum: [source] }
+        has_more: { type: boolean }
+        next_offset: { type: [integer, 'null'], minimum: 0 }
+        size_bytes: { type: [integer, 'null'], minimum: 0, default: null }
+        size_estimate_bytes: { type: [integer, 'null'], minimum: 0, default: null }
+    TorrentManifestFileOut:
+      type: object
+      additionalProperties: false
+      required: [index, path, name, size_bytes]
+      properties:
+        index: { type: integer, minimum: 1 }
+        path: { type: string }
+        name: { type: string }
+        size_bytes: { type: integer, minimum: 0 }
+    TorrentManifestOut:
+      type: object
+      additionalProperties: false
+      required: [file_count, files]
+      properties:
+        file_count: { type: integer, minimum: 0 }
+        files: { type: array, items: { $ref: '#/components/schemas/TorrentManifestFileOut' } }
+        torrent_metadata_sha256: { type: [string, 'null'], pattern: '^[a-f0-9]{64}$', description: 'SHA-256 of verified remote torrent metadata' }
+    PreviewFailure:
+      type: object
+      required: [detail, reason_code]
+      properties:
+        detail:
+          description: Unchanged human-readable error or FastAPI validation detail.
+          anyOf:
+            - { type: string }
+            - { type: array, items: { type: object } }
+        reason_code:
+          type: string
+          enum: [malformed_link, unsupported_domain, item_not_found, not_media, could_not_check, cookie_auth_required]
+    EnginePolicyIn:
+      type: object
+      required: [enabled]
+      additionalProperties: false
+      properties:
+        enabled: { type: boolean }
+    EnginePolicyOut:
+      type: object
+      required: [engine, enabled]
+      properties:
+        engine: { type: string, enum: [yt-dlp, aria2c, gallery-dl, generic, you-get, svtplay-dl, get-sauce, streamlink, n-m3u8dl-re, bbdown] }
+        enabled: { type: boolean }
+    EngineStatusOut:
+      type: object
+      required: [name, label, role, priority, available, installed, version, defaults, url_schemes]
+      properties:
+        name: { type: string, enum: [yt-dlp, aria2c, gallery-dl, generic, you-get, svtplay-dl, get-sauce, streamlink, n-m3u8dl-re, bbdown] }
+        label: { type: string }
+        role: { type: string }
+        priority: { type: string }
+        available: { type: boolean }
+        enabled: { type: boolean, default: true }
+        installed: { type: boolean }
+        version: { type: [string, 'null'] }
+        defaults: { type: object, additionalProperties: true }
+        url_schemes: { type: array, items: { type: string } }
+    EngineOptionFieldOut:
+      type: object
+      required: [key, label, category, type, description]
+      properties:
+        key: { type: string }
+        label: { type: string }
+        category: { type: string }
+        type: { type: string }
+        description: { type: string }
+        minimum: { type: [integer, 'null'], default: null }
+        maximum: { type: [integer, 'null'], default: null }
+        choices: { type: [array, 'null'], items: { type: string }, default: null }
+    EngineOptionsOut:
+      type: object
+      required: [engine, fields]
+      properties:
+        engine: { type: string, enum: [yt-dlp, aria2c, gallery-dl, generic, you-get, svtplay-dl, get-sauce, streamlink, n-m3u8dl-re, bbdown] }
+        fields: { type: array, items: { $ref: '#/components/schemas/EngineOptionFieldOut' } }
+        capabilities: { type: array, items: { type: string }, description: Optional engine capabilities advertised by the server. }
+    EngineSettingsOut:
+      type: object
+      required: [engine, settings]
+      properties:
+        engine: { type: string, enum: [yt-dlp, aria2c, gallery-dl, generic, you-get, svtplay-dl, get-sauce, streamlink, n-m3u8dl-re, bbdown] }
+        settings: { type: object, additionalProperties: true }
+    BackgroundServiceSettingsOut:
+      type: object
+      required: [engine, settings, state, service_error, activation_available]
+      properties:
+        engine: { type: string, enum: [cobalt, pyload] }
+        settings:
+          type: object
+          additionalProperties: false
+          required: [mode]
+          properties:
+            mode: { type: string, enum: ['off', always, on-demand] }
+        state: { type: string, enum: [stopped, starting, running, stopping] }
+        service_error: { type: [string, 'null'] }
+        activation_available: { type: boolean, description: Installation capability only; not a provider or health attestation }
+    ProvidedCookieOut:
+      type: object
+      required: [hostname, stored]
+      properties:
+        hostname: { type: string }
+        stored: { type: boolean }
+    ProvidedCookieDeletedOut:
+      type: object
+      required: [hostname, deleted]
+      properties:
+        hostname: { type: string }
+        deleted: { type: boolean }
+    CookieFileOut:
+      type: object
+      required: [filename, size_bytes]
+      properties:
+        filename: { type: string }
+        size_bytes: { type: integer, minimum: 0 }
+        authentication_status:
+          type: string
+          enum: [expired_or_invalid, valid]
+          description: Evidence for the current encrypted generation only. Negative evidence takes precedence. Valid means successful protected-link comparison, not universal validity. Absence means untested.
+    CookieUploadedOut:
+      type: object
+      required: [filename, size_bytes, stored]
+      properties:
+        filename: { type: string }
+        size_bytes: { type: integer, minimum: 0 }
+        stored: { type: boolean }
+    CookieDeletedOut:
+      type: object
+      required: [deleted, filename]
+      properties:
+        deleted: { type: boolean }
+        filename: { type: string }
+    DeliveryTestOut:
+      type: object
+      required: [mode, verified, cleaned_up, message]
+      properties:
+        mode: { type: string, enum: [local, webdav] }
+        verified: { type: boolean }
+        cleaned_up: { type: boolean }
+        message: { type: string }
+    DeliverySettingsOut:
+      type: object
+      required: [mode, folder, password_configured]
+      properties:
+        mode: { type: string, enum: [local, webdav] }
+        folder: { type: string }
+        password_configured: { type: boolean }
+        webdav_url: { type: [string, 'null'], default: null }
+        username: { type: [string, 'null'], default: null }
+    CookieRemedyOut:
+      type: object
+      required: [required]
+      properties:
+        required: { type: boolean }
+    JobOut:
+      type: object
+      required: [id, url, engine, status, pause_capability, overrides, progress, output_files, log_text, error, cancel_requested, created_at, updated_at, finished_at]
+      properties:
+        id: { type: string }
+        url: { type: string }
+        owner_id: { type: [string, 'null'], default: null }
+        delivery_subfolder: { type: [string, 'null'], default: null, description: One-off subfolder under the configured standalone destination. }
+        engine: { type: string }
+        output_engine:
+          anyOf:
+            - { type: string, enum: [yt-dlp, aria2c, gallery-dl, generic, you-get, svtplay-dl, get-sauce, streamlink, n-m3u8dl-re, bbdown, cobalt] }
+            - { type: 'null' }
+          default: null
+          description: Alternate engine that produced verified download output, if any; not a selectable engine.
+        status: { type: string, description: Includes paused for a suspended live aria2 transfer. }
+        pause_capability: { type: object, additionalProperties: true, description: 'Per-job can_pause boolean, can_resume boolean, and reason string or null.' }
+        overrides: { type: object, additionalProperties: true }
+        progress: { type: object, additionalProperties: true }
+        output_files: { type: array, items: { type: object, additionalProperties: true } }
+        log_text: { type: string }
+        error: { type: [string, 'null'] }
+        failure_reason:
+          anyOf:
+            - { type: string, enum: [cookie_auth_required] }
+            - { type: 'null' }
+          default: null
+          description: Safe typed remedy for the current failed attempt; null otherwise or for legacy records.
+        cancel_requested: { type: boolean }
+        stop_requested: { type: boolean, default: false }
+        can_stop: { type: boolean, default: false }
+        created_at: { type: string, format: date-time }
+        updated_at: { type: string, format: date-time }
+        finished_at: { type: [string, 'null'], format: date-time }
+    JobBatchOut:
+      type: object
+      required: [created, jobs]
+      properties:
+        created: { type: integer }
+        jobs: { type: array, items: { $ref: '#/components/schemas/JobOut' } }
+    JobCreate:
+      type: object
+      required: [url]
+      properties:
+        url: { type: string, minLength: 8, maxLength: 4096 }
+        engine: { type: string, enum: [auto, yt-dlp, aria2c, gallery-dl, generic, you-get, svtplay-dl, get-sauce, streamlink, n-m3u8dl-re, bbdown, telegram], default: auto, description: Telegram is explicit guarded candidate only and unavailable by default. }
+        preset_id: { type: [string, 'null'], maxLength: 36, default: null }
+        overrides:
+          type: object
+          additionalProperties: true
+          description: Per-job engine options. For gallery-dl only, gallery_items is a one-based source-order file index/range string (e.g. 1,3-5). Not valid in presets or global settings; rejects conflicting extractor settings and incomplete output. Does not guarantee immutable remote file identity. Alternatively, gallery_item_ids accepts 1–200 unique SHA-256 selection_id values returned by gallery-dl preview; current extractor URLs must match during actual download. The URLs may change and remote bytes are not immutable. With selected chapter identities only, gallery_pack_cbz=true requests one verified CBZ for an exact public MangaDex chapter URL. Never accepted as a saved default or with index selection, cookies, proxy or custom extraction options. Capability selected-chapter-cbz-v1 is advertised by gallery-dl options.
+        delivery_subfolder: { type: [string, 'null'], maxLength: 100, default: null, description: Standalone jobs only; one safe folder name inside the administrator-configured delivery target. }
+        owner_id: { type: [string, 'null'], minLength: 1, maxLength: 255, pattern: '^[^/\\\\\x00-\x1f]+$', default: null }
+        delivery: { type: [object, 'null'], additionalProperties: true, default: null }
+        submission_id:
+          type: [string, 'null']
+          minLength: 36
+          maxLength: 36
+          pattern: '^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$'
+          default: null
+          description: Owner-scoped idempotency key, only for signed Nextcloud submissions.
+    JobBatchCreate:
+      type: object
+      required: [items]
+      properties:
+        items:
+          type: array
+          minItems: 1
+          maxItems: 50
+          items: { $ref: '#/components/schemas/JobCreate' }
+    PresetInput:
+      type: object
+      required: [name, engine]
+      properties:
+        name: { type: string, minLength: 1, maxLength: 120 }
+        engine: { type: string, enum: [yt-dlp, aria2c, gallery-dl, generic, you-get, svtplay-dl, get-sauce, streamlink, n-m3u8dl-re, bbdown] }
+        settings: { type: object, additionalProperties: true }
+        description: { type: string, maxLength: 1000, default: '' }
+        is_shared: { type: boolean, default: false, description: Administrator opt-in; makes a safe preset available to entitled Nextcloud users. }
+    EngineRuleOrderInput:
+      type: object
+      required: [ids]
+      properties:
+        ids:
+          type: array
+          minItems: 1
+          maxItems: 1001
+          items: { type: string }
+    EngineRuleOut:
+      type: object
+      required: [id, host_suffix, path_prefix, engine, priority, enabled, description]
+      properties:
+        id: { type: string, format: uuid }
+        host_suffix: { type: string }
+        path_prefix: { type: string }
+        engine: { type: string }
+        priority: { type: integer, minimum: 0, maximum: 1000 }
+        enabled: { type: boolean }
+        description: { type: string }
+        created_at: { type: string, format: date-time }
+        updated_at: { type: string, format: date-time }
+    EngineRuleInput:
+      type: object
+      required: [host_suffix, engine]
+      properties:
+        host_suffix: { type: string, minLength: 3, maxLength: 255, description: Hostname suffix without scheme or wildcard. Matches the exact host and its subdomains. }
+        path_prefix: { type: string, maxLength: 1024, default: / }
+        engine: { type: string, enum: [yt-dlp, aria2c, gallery-dl, generic, you-get, svtplay-dl, get-sauce, streamlink, n-m3u8dl-re, bbdown] }
+        priority: { type: integer, minimum: 0, maximum: 1000, default: 100 }
+        enabled: { type: boolean, default: true }
+        description: { type: string, maxLength: 255, default: '' }
+    EngineSettingsInput:
+      type: object
+      properties:
+        settings: { type: object, additionalProperties: true }
+    DeliverySettingsInput:
+      type: object
+      properties:
+        mode: { type: string, enum: [local, webdav], default: local }
+        webdav_url: { type: [string, 'null'], maxLength: 2048, default: null }
+        username: { type: [string, 'null'], maxLength: 255, default: null }
+        app_password: { type: [string, 'null'], maxLength: 1024, default: null, description: Write-only. Stored encrypted on the service. }
+        folder: { type: string, maxLength: 512, default: Downloader }
+ }
+        answer: { type: string, format: password, minLength: 1, maxLength: 128, writeOnly: true }
+    PyloadManualTaskOut:
+      type: object
+      additionalProperties: false
+      required: [verification_id, image_mime, image_base64, seconds_remaining]
+      properties:
+        verification_id: { type: string, pattern: '^[0-9a-f]{32}      type: object
+      additionalProperties: false
+      required: [owner_id]
+      properties:
+        owner_id: { type: [string, 'null'], minLength: 1, maxLength: 255, description: Explicit null is the trusted instance administrator scope. }
+    TelegramEligibilityIn:
+      type: object
+      additionalProperties: false
+      required: [owner_id, url]
+      properties:
+        owner_id: { type: [string, 'null'], minLength: 1, maxLength: 255 }
+        url: { type: string, minLength: 8, maxLength: 4096 }
+    TelegramEligibilityOut:
+      type: object
+      required: [required]
+      properties:
+        required: { type: boolean }
+    TelegramStartIn:
+      type: object
+      additionalProperties: false
+      required: [owner_id, api_id, api_hash, phone]
+      properties:
+        owner_id: { type: [string, 'null'], minLength: 1, maxLength: 255 }
+        api_id: { type: integer, minimum: 1, maximum: 2147483647 }
+        api_hash: { type: string, format: password, minLength: 32, maxLength: 32, writeOnly: true }
+        phone: { type: string, format: password, minLength: 8, maxLength: 16, writeOnly: true }
+    TelegramCompleteIn:
+      type: object
+      additionalProperties: false
+      required: [owner_id]
+      properties:
+        owner_id: { type: [string, 'null'], minLength: 1, maxLength: 255 }
+        code: { type: [string, 'null'], format: password, minLength: 4, maxLength: 10, writeOnly: true }
+        password: { type: [string, 'null'], format: password, minLength: 1, maxLength: 256, writeOnly: true }
+      oneOf:
+        - required: [code]
+          properties:
+            code: { type: string }
+            password: { type: 'null' }
+        - required: [password]
+          properties:
+            password: { type: string }
+            code: { type: 'null' }
+    TelegramConnectionView:
+      type: object
+      required: [configured, pending]
+      properties:
+        configured: { type: boolean, description: Own encrypted row exists; not a current authorization guarantee. }
+        pending: { type: [string, 'null'], enum: [code_required, password_required, null] }
+    TelegramPhaseOut:
+      type: object
+      required: [phase]
+      properties:
+        phase: { type: string, enum: [code_required, password_required, connected] }
+    TelegramCancelOut:
+      type: object
+      required: [cancelled]
+      properties:
+        cancelled: { type: boolean }
+    TelegramDisconnectOut:
+      type: object
+      required: [removed, remote_revoked]
+      properties:
+        removed: { type: boolean }
+        remote_revoked: { type: [boolean, 'null'], description: Null if no own session existed; false means review Telegram Devices. }
+    PreviewEntryOut:
+      type: object
+      additionalProperties: false
+      required: [thumbnail, duration, timestamp, release_timestamp, upload_date, live_status, is_live, index, id, title]
+      properties:
+        thumbnail: { type: [string, 'null'] }
+        duration: { type: [number, 'null'] }
+        timestamp: { type: [number, 'null'] }
+        release_timestamp: { type: [number, 'null'] }
+        upload_date: { type: [string, 'null'] }
+        live_status: { type: [string, 'null'] }
+        is_live: { type: [boolean, 'null'] }
+        index: { type: integer, minimum: 1 }
+        id: { type: string }
+        title: { type: string }
+        selection_id: { type: [string, 'null'], pattern: '^[a-f0-9]{64}$', default: null }
+        chapter_source: { type: [string, 'null'], maxLength: 100, default: null, description: Canonical public chapter page; not an actual media URL or selection identity. }
+        chapter_page_count: { type: [integer, 'null'], minimum: 1, default: null }
+        size_bytes: { type: [integer, 'null'], minimum: 0, default: null }
+        size_estimate_bytes: { type: [integer, 'null'], minimum: 0, default: null }
+    PreviewFormatOut:
+      type: object
+      additionalProperties: false
+      required: [format_id, ext, resolution, vcodec, acodec, filesize]
+      properties:
+        format_id: { type: string }
+        ext: { type: string }
+        resolution: { type: string }
+        vcodec: { type: string }
+        acodec: { type: string }
+        filesize: { type: [integer, 'null'] }
+    MediaPreviewOut:
+      type: object
+      additionalProperties: false
+      required: [thumbnail, duration, timestamp, release_timestamp, upload_date, live_status, is_live, title, id, extractor, kind, entry_count, entries, formats, subtitle_languages, offset, max_entries, ordering, has_more, next_offset]
+      properties:
+        thumbnail: { type: [string, 'null'] }
+        duration: { type: [number, 'null'] }
+        timestamp: { type: [number, 'null'] }
+        release_timestamp: { type: [number, 'null'] }
+        upload_date: { type: [string, 'null'] }
+        live_status: { type: [string, 'null'] }
+        is_live: { type: [boolean, 'null'] }
+        title: { type: string }
+        id: { type: string }
+        extractor: { type: string }
+        recording_engine: { type: [string, 'null'], enum: [streamlink, null], description: Present only for an enabled recording engine and a positively identified live provider page. }
+        bbdown_engine: { type: [string, 'null'], enum: [bbdown, null], description: Present only for an enabled BBDown engine and a playlist whose same-video page indices were verified. }
+        playlist_media_kind: { type: [string, 'null'], enum: [audio, null], description: Audio only when every entry in the complete playlist has affirmative audio-only codec evidence. }
+        kind: { type: string, enum: [playlist, video, original, chapters] }
+        original_item_count: { type: [integer, 'null'], minimum: 1, maximum: 20, description: Present only for an original-attachment fallback; not a playlist selection. }
+        entry_count: { type: [integer, 'null'], minimum: 0 }
+        entries: { type: array, items: { $ref: '#/components/schemas/PreviewEntryOut' } }
+        formats: { type: array, items: { $ref: '#/components/schemas/PreviewFormatOut' } }
+        subtitle_languages: { type: array, items: { type: string } }
+        offset: { type: integer, minimum: 0 }
+        max_entries: { type: integer, minimum: 1, maximum: 100 }
+        ordering: { type: string, enum: [source] }
+        has_more: { type: boolean }
+        next_offset: { type: [integer, 'null'], minimum: 0 }
+        size_bytes: { type: [integer, 'null'], minimum: 0, default: null }
+        size_estimate_bytes: { type: [integer, 'null'], minimum: 0, default: null }
+    TorrentManifestFileOut:
+      type: object
+      additionalProperties: false
+      required: [index, path, name, size_bytes]
+      properties:
+        index: { type: integer, minimum: 1 }
+        path: { type: string }
+        name: { type: string }
+        size_bytes: { type: integer, minimum: 0 }
+    TorrentManifestOut:
+      type: object
+      additionalProperties: false
+      required: [file_count, files]
+      properties:
+        file_count: { type: integer, minimum: 0 }
+        files: { type: array, items: { $ref: '#/components/schemas/TorrentManifestFileOut' } }
+        torrent_metadata_sha256: { type: [string, 'null'], pattern: '^[a-f0-9]{64}$', description: 'SHA-256 of verified remote torrent metadata' }
+    PreviewFailure:
+      type: object
+      required: [detail, reason_code]
+      properties:
+        detail:
+          description: Unchanged human-readable error or FastAPI validation detail.
+          anyOf:
+            - { type: string }
+            - { type: array, items: { type: object } }
+        reason_code:
+          type: string
+          enum: [malformed_link, unsupported_domain, item_not_found, not_media, could_not_check, cookie_auth_required]
+    EnginePolicyIn:
+      type: object
+      required: [enabled]
+      additionalProperties: false
+      properties:
+        enabled: { type: boolean }
+    EnginePolicyOut:
+      type: object
+      required: [engine, enabled]
+      properties:
+        engine: { type: string, enum: [yt-dlp, aria2c, gallery-dl, generic, you-get, svtplay-dl, get-sauce, streamlink, n-m3u8dl-re, bbdown] }
+        enabled: { type: boolean }
+    EngineStatusOut:
+      type: object
+      required: [name, label, role, priority, available, installed, version, defaults, url_schemes]
+      properties:
+        name: { type: string, enum: [yt-dlp, aria2c, gallery-dl, generic, you-get, svtplay-dl, get-sauce, streamlink, n-m3u8dl-re, bbdown] }
+        label: { type: string }
+        role: { type: string }
+        priority: { type: string }
+        available: { type: boolean }
+        enabled: { type: boolean, default: true }
+        installed: { type: boolean }
+        version: { type: [string, 'null'] }
+        defaults: { type: object, additionalProperties: true }
+        url_schemes: { type: array, items: { type: string } }
+    EngineOptionFieldOut:
+      type: object
+      required: [key, label, category, type, description]
+      properties:
+        key: { type: string }
+        label: { type: string }
+        category: { type: string }
+        type: { type: string }
+        description: { type: string }
+        minimum: { type: [integer, 'null'], default: null }
+        maximum: { type: [integer, 'null'], default: null }
+        choices: { type: [array, 'null'], items: { type: string }, default: null }
+    EngineOptionsOut:
+      type: object
+      required: [engine, fields]
+      properties:
+        engine: { type: string, enum: [yt-dlp, aria2c, gallery-dl, generic, you-get, svtplay-dl, get-sauce, streamlink, n-m3u8dl-re, bbdown] }
+        fields: { type: array, items: { $ref: '#/components/schemas/EngineOptionFieldOut' } }
+        capabilities: { type: array, items: { type: string }, description: Optional engine capabilities advertised by the server. }
+    EngineSettingsOut:
+      type: object
+      required: [engine, settings]
+      properties:
+        engine: { type: string, enum: [yt-dlp, aria2c, gallery-dl, generic, you-get, svtplay-dl, get-sauce, streamlink, n-m3u8dl-re, bbdown] }
+        settings: { type: object, additionalProperties: true }
+    BackgroundServiceSettingsOut:
+      type: object
+      required: [engine, settings, state, service_error, activation_available]
+      properties:
+        engine: { type: string, enum: [cobalt, pyload] }
+        settings:
+          type: object
+          additionalProperties: false
+          required: [mode]
+          properties:
+            mode: { type: string, enum: ['off', always, on-demand] }
+        state: { type: string, enum: [stopped, starting, running, stopping] }
+        service_error: { type: [string, 'null'] }
+        activation_available: { type: boolean, description: Installation capability only; not a provider or health attestation }
+    ProvidedCookieOut:
+      type: object
+      required: [hostname, stored]
+      properties:
+        hostname: { type: string }
+        stored: { type: boolean }
+    ProvidedCookieDeletedOut:
+      type: object
+      required: [hostname, deleted]
+      properties:
+        hostname: { type: string }
+        deleted: { type: boolean }
+    CookieFileOut:
+      type: object
+      required: [filename, size_bytes]
+      properties:
+        filename: { type: string }
+        size_bytes: { type: integer, minimum: 0 }
+        authentication_status:
+          type: string
+          enum: [expired_or_invalid, valid]
+          description: Evidence for the current encrypted generation only. Negative evidence takes precedence. Valid means successful protected-link comparison, not universal validity. Absence means untested.
+    CookieUploadedOut:
+      type: object
+      required: [filename, size_bytes, stored]
+      properties:
+        filename: { type: string }
+        size_bytes: { type: integer, minimum: 0 }
+        stored: { type: boolean }
+    CookieDeletedOut:
+      type: object
+      required: [deleted, filename]
+      properties:
+        deleted: { type: boolean }
+        filename: { type: string }
+    DeliveryTestOut:
+      type: object
+      required: [mode, verified, cleaned_up, message]
+      properties:
+        mode: { type: string, enum: [local, webdav] }
+        verified: { type: boolean }
+        cleaned_up: { type: boolean }
+        message: { type: string }
+    DeliverySettingsOut:
+      type: object
+      required: [mode, folder, password_configured]
+      properties:
+        mode: { type: string, enum: [local, webdav] }
+        folder: { type: string }
+        password_configured: { type: boolean }
+        webdav_url: { type: [string, 'null'], default: null }
+        username: { type: [string, 'null'], default: null }
+    CookieRemedyOut:
+      type: object
+      required: [required]
+      properties:
+        required: { type: boolean }
+    JobOut:
+      type: object
+      required: [id, url, engine, status, pause_capability, overrides, progress, output_files, log_text, error, cancel_requested, created_at, updated_at, finished_at]
+      properties:
+        id: { type: string }
+        url: { type: string }
+        owner_id: { type: [string, 'null'], default: null }
+        delivery_subfolder: { type: [string, 'null'], default: null, description: One-off subfolder under the configured standalone destination. }
+        engine: { type: string }
+        output_engine:
+          anyOf:
+            - { type: string, enum: [yt-dlp, aria2c, gallery-dl, generic, you-get, svtplay-dl, get-sauce, streamlink, n-m3u8dl-re, bbdown, cobalt] }
+            - { type: 'null' }
+          default: null
+          description: Alternate engine that produced verified download output, if any; not a selectable engine.
+        status: { type: string, description: Includes paused for a suspended live aria2 transfer. }
+        pause_capability: { type: object, additionalProperties: true, description: 'Per-job can_pause boolean, can_resume boolean, and reason string or null.' }
+        overrides: { type: object, additionalProperties: true }
+        progress: { type: object, additionalProperties: true }
+        output_files: { type: array, items: { type: object, additionalProperties: true } }
+        log_text: { type: string }
+        error: { type: [string, 'null'] }
+        failure_reason:
+          anyOf:
+            - { type: string, enum: [cookie_auth_required] }
+            - { type: 'null' }
+          default: null
+          description: Safe typed remedy for the current failed attempt; null otherwise or for legacy records.
+        cancel_requested: { type: boolean }
+        stop_requested: { type: boolean, default: false }
+        can_stop: { type: boolean, default: false }
+        created_at: { type: string, format: date-time }
+        updated_at: { type: string, format: date-time }
+        finished_at: { type: [string, 'null'], format: date-time }
+    JobBatchOut:
+      type: object
+      required: [created, jobs]
+      properties:
+        created: { type: integer }
+        jobs: { type: array, items: { $ref: '#/components/schemas/JobOut' } }
+    JobCreate:
+      type: object
+      required: [url]
+      properties:
+        url: { type: string, minLength: 8, maxLength: 4096 }
+        engine: { type: string, enum: [auto, yt-dlp, aria2c, gallery-dl, generic, you-get, svtplay-dl, get-sauce, streamlink, n-m3u8dl-re, bbdown, telegram], default: auto, description: Telegram is explicit guarded candidate only and unavailable by default. }
+        preset_id: { type: [string, 'null'], maxLength: 36, default: null }
+        overrides:
+          type: object
+          additionalProperties: true
+          description: Per-job engine options. For gallery-dl only, gallery_items is a one-based source-order file index/range string (e.g. 1,3-5). Not valid in presets or global settings; rejects conflicting extractor settings and incomplete output. Does not guarantee immutable remote file identity. Alternatively, gallery_item_ids accepts 1–200 unique SHA-256 selection_id values returned by gallery-dl preview; current extractor URLs must match during actual download. The URLs may change and remote bytes are not immutable. With selected chapter identities only, gallery_pack_cbz=true requests one verified CBZ for an exact public MangaDex chapter URL. Never accepted as a saved default or with index selection, cookies, proxy or custom extraction options. Capability selected-chapter-cbz-v1 is advertised by gallery-dl options.
+        delivery_subfolder: { type: [string, 'null'], maxLength: 100, default: null, description: Standalone jobs only; one safe folder name inside the administrator-configured delivery target. }
+        owner_id: { type: [string, 'null'], minLength: 1, maxLength: 255, pattern: '^[^/\\\\\x00-\x1f]+$', default: null }
+        delivery: { type: [object, 'null'], additionalProperties: true, default: null }
+        submission_id:
+          type: [string, 'null']
+          minLength: 36
+          maxLength: 36
+          pattern: '^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$'
+          default: null
+          description: Owner-scoped idempotency key, only for signed Nextcloud submissions.
+    JobBatchCreate:
+      type: object
+      required: [items]
+      properties:
+        items:
+          type: array
+          minItems: 1
+          maxItems: 50
+          items: { $ref: '#/components/schemas/JobCreate' }
+    PresetInput:
+      type: object
+      required: [name, engine]
+      properties:
+        name: { type: string, minLength: 1, maxLength: 120 }
+        engine: { type: string, enum: [yt-dlp, aria2c, gallery-dl, generic, you-get, svtplay-dl, get-sauce, streamlink, n-m3u8dl-re, bbdown] }
+        settings: { type: object, additionalProperties: true }
+        description: { type: string, maxLength: 1000, default: '' }
+        is_shared: { type: boolean, default: false, description: Administrator opt-in; makes a safe preset available to entitled Nextcloud users. }
+    EngineRuleOrderInput:
+      type: object
+      required: [ids]
+      properties:
+        ids:
+          type: array
+          minItems: 1
+          maxItems: 1001
+          items: { type: string }
+    EngineRuleOut:
+      type: object
+      required: [id, host_suffix, path_prefix, engine, priority, enabled, description]
+      properties:
+        id: { type: string, format: uuid }
+        host_suffix: { type: string }
+        path_prefix: { type: string }
+        engine: { type: string }
+        priority: { type: integer, minimum: 0, maximum: 1000 }
+        enabled: { type: boolean }
+        description: { type: string }
+        created_at: { type: string, format: date-time }
+        updated_at: { type: string, format: date-time }
+    EngineRuleInput:
+      type: object
+      required: [host_suffix, engine]
+      properties:
+        host_suffix: { type: string, minLength: 3, maxLength: 255, description: Hostname suffix without scheme or wildcard. Matches the exact host and its subdomains. }
+        path_prefix: { type: string, maxLength: 1024, default: / }
+        engine: { type: string, enum: [yt-dlp, aria2c, gallery-dl, generic, you-get, svtplay-dl, get-sauce, streamlink, n-m3u8dl-re, bbdown] }
+        priority: { type: integer, minimum: 0, maximum: 1000, default: 100 }
+        enabled: { type: boolean, default: true }
+        description: { type: string, maxLength: 255, default: '' }
+    EngineSettingsInput:
+      type: object
+      properties:
+        settings: { type: object, additionalProperties: true }
+    DeliverySettingsInput:
+      type: object
+      properties:
+        mode: { type: string, enum: [local, webdav], default: local }
+        webdav_url: { type: [string, 'null'], maxLength: 2048, default: null }
+        username: { type: [string, 'null'], maxLength: 255, default: null }
+        app_password: { type: [string, 'null'], maxLength: 1024, default: null, description: Write-only. Stored encrypted on the service. }
+        folder: { type: string, maxLength: 512, default: Downloader }
+ }
+        image_mime: { type: string, enum: [image/png, image/jpeg] }
+        image_base64: { type: string, minLength: 1, maxLength: 131072 }
+        seconds_remaining: { type: integer, minimum: 1, maximum: 3600 }
+    PyloadManualAnswerOut:
+      type: object
+      required: [accepted]
+      properties:
+        accepted: { type: boolean }
     TelegramScopeIn:
       type: object
       additionalProperties: false

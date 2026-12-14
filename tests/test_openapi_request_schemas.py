@@ -16,10 +16,13 @@ from app.schemas import (
     EngineSettingsIn, EnginePolicyIn, JobBatchCreate, JobCreate, MediaPreviewIn, TorrentManifestIn, DirectMetadataIn, PresetInput, CookieRemedyIn, CookieTestIn,
 )
 
+from app.pyload_manual_gateway import ManualScopeIn, ManualAnswerIn
 from app.telegram_gateway import ScopeIn, StartIn, CompleteIn, EligibilityIn
 
 
 OPERATIONS = {
+    ("post", "/pyload/manual/task"): ManualScopeIn,
+    ("post", "/pyload/manual/answer"): ManualAnswerIn,
     ("post", "/telegram/connection/status"): ScopeIn,
     ("post", "/telegram/connection/eligibility"): EligibilityIn,
     ("post", "/telegram/connection/start"): StartIn,
