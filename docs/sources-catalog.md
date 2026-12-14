@@ -6,7 +6,7 @@ A source-planning catalog organized **by what the user must provide** — not by
 
 - **One entry per source.** If a source works for free and an account merely unlocks more, it appears once, in the "account adds more" category, with the additions in parentheses after its name — never as two entries in two categories.
 - **Cookies** live in the cookie vault (user settings → Advanced), once per site, and are reused by every engine. "Cookies required" means the source will not download without them.
-- **"To verify at integration"** marks entries whose engine support or exact requirements are not certain yet. Engines in unmerged development PRs (such as BBDown, pyLoad, musicdl, cobalt and Telegram) are planned rather than deployed capabilities. Nothing in this catalog claims a source works until its engine integration has verified it.
+- **"To verify at integration"** marks entries whose engine support or exact requirements are not certain yet. A merged candidate is not a generally released engine: pyLoad and cobalt have isolated candidate builds, Telegram has a guarded candidate, and musicdl is not bundled pending distribution permission and URL-only acceptance. Check the actual running engine inventory. Nothing in this catalog claims a source works until its engine integration has verified it.
 - **Background services:** sources served by pyLoad or cobalt additionally need that service enabled by an administrator (opt-in, "Enable with caution" in Advanced settings).
 - Adult-only sources are not catalogued.
 
@@ -46,10 +46,11 @@ A source-planning catalog organized **by what the user must provide** — not by
 
 The account's cookies are provided once through the cookie vault; the additions are in parentheses.
 
-- [YouTube](https://www.youtube.com/) (account adds: age-restricted and members-only videos, and reliable downloads past bot walls on server IPs) — yt-dlp, cobalt fallback.
+- [YouTube](https://www.youtube.com/) (account adds: age-restricted and members-only videos, and reliable downloads past bot walls on server IPs) — yt-dlp; the optional guarded cobalt fallback can translate compatible owner-scoped YouTube cookie exports ([candidate limits](cobalt-tunnel.md)), but external provider acceptance remains open.
 - [Facebook](https://www.facebook.com/) (account adds: friends-only and otherwise non-public videos) — yt-dlp, cobalt fallback. Public videos are free.
 - [X (Twitter)](https://x.com/) (account adds: sensitive / age-gated media; some content now requires a login — to verify at integration) — yt-dlp, cobalt fallback.
 - [TikTok](https://www.tiktok.com/) (account adds: age- or region-restricted posts; downloads are watermark-free either way) — yt-dlp, cobalt fallback.
+- [Instagram](https://www.instagram.com/) (an authorized account may be needed for provider access) — yt-dlp; optional guarded cobalt candidate for one post, including an ordered carousel of photo/video items through local tunnels. All items must be delivered or the job fails. Compatible encrypted, owner-scoped or provisioned Instagram cookie exports can be translated only inside an exclusive isolated process; no thumbnails or optional audio. Synthetic native-runtime acceptance passed; real provider access and production availability remain unverified. See [candidate limits](cobalt-tunnel.md).
 - [Vimeo](https://vimeo.com/) (account adds: private videos shared with the account) — yt-dlp. Public videos are free.
 - [Nico Nico Douga](https://www.nicovideo.jp/) (account adds: members-only videos and higher quality) — yt-dlp / you-get.
 - [Pixiv](https://www.pixiv.net/) (account adds: restricted works and full-size original files) — gallery-dl.
@@ -58,14 +59,14 @@ The account's cookies are provided once through the cookie vault; the additions 
 - [Bilibili](https://www.bilibili.com/) (account adds: member quality 1080p and above; a VIP account adds 4K) — BBDown. Public videos are free at anonymous quality.
 - [iQIYI](https://www.iqiyi.com/) (VIP account adds: VIP catalogue and quality) — you-get. Free catalogue is free (to verify at integration).
 - [Tencent Video](https://v.qq.com/) (VIP account adds: VIP catalogue and quality) — you-get. Free catalogue is free (to verify at integration).
-- [NetEase Cloud Music](https://music.163.com/) (account/VIP adds: licensed and higher-quality tracks) — musicdl (to verify at integration).
-- [QQ Music](https://y.qq.com/) (VIP account adds: VIP-locked songs and quality) — musicdl (to verify at integration).
-- [Kugou Music](https://www.kugou.com/) (account/VIP adds: locked tracks) — musicdl (to verify at integration).
-- [Kuwo Music](https://www.kuwo.cn/) (account/VIP adds: locked tracks and lossless quality) — musicdl (to verify at integration).
+- [NetEase Cloud Music](https://music.163.com/) (account/VIP adds: licensed and higher-quality tracks) — musicdl (planned; distribution permission and provider acceptance unresolved).
+- [QQ Music](https://y.qq.com/) (VIP account adds: VIP-locked songs and quality) — musicdl (planned; distribution permission and provider acceptance unresolved).
+- [Kugou Music](https://www.kugou.com/) (account/VIP adds: locked tracks) — musicdl (planned; distribution permission and provider acceptance unresolved).
+- [Kuwo Music](https://www.kuwo.cn/) (account/VIP adds: locked tracks and lossless quality) — musicdl (planned; distribution permission and provider acceptance unresolved).
 
 ### File hosters (via pyLoad — background service, admin opt-in)
 
-Free downloading works with waiting times and speed caps; a premium account for that specific hoster (account adds: no waiting, full speed, larger files) is entered per hoster in settings.
+Planned hoster behavior: free transfers may have waiting times and speed caps; an optional premium account applies to its specific hoster. The isolated pyLoad candidate has verified synthetic package transport and disposable Nextcloud readback, not a live hoster or premium account. Public job admission and production settings remain unavailable ([candidate acceptance](pyload-candidate.md)).
 
 - [Rapidgator](https://rapidgator.net/) — pyLoad (supported hosters to verify at integration against pyLoad's plugin list).
 - [Nitroflare](https://nitroflare.com/) — pyLoad.
@@ -78,7 +79,6 @@ Free downloading works with waiting times and speed caps; a premium account for 
 
 Nothing downloads from these sources until the site's cookies are in the vault (or provisioned by an admin).
 
-- [Instagram](https://www.instagram.com/) — yt-dlp, cobalt fallback. The optional guarded cobalt candidate handles one public post, including an ordered carousel of photo/video items via local tunnels only; it does not fetch thumbnails or optional audio, does not support account cookies, and must deliver all items or fail the job. The pinned extractor contract and synthetic loopback transport are covered; actual public-provider acceptance remains to verify. Access to non-public content requires the user's authorized account through a compatible engine.
 - [LinkedIn](https://www.linkedin.com/) — yt-dlp. Account cookies are required for most video downloads.
 
 ## 4. Account required
