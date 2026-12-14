@@ -6,7 +6,7 @@ from threading import Thread
 
 import pytest
 
-from app.adapters.cobalt_tunnel import eligible_single_post, run_cobalt_tunnel
+from app.adapters.cobalt_tunnel import eligible_single_post, inspect_cobalt_post, run_cobalt_tunnel
 from app.engine_failures import EngineFailure
 
 
@@ -259,3 +259,35 @@ def test_picker_is_not_general_playlist_or_audio_admission(local_api, tmp_path):
     with pytest.raises(EngineFailure):
         run(local_api, tmp_path, url=INSTAGRAM_POST)
     assert all(method == "POST" for method, _ in local_api.requests)
+
+
+def test_inspection_returns_unknown_single_item_without_media_fetch(local_api):
+    result = asyncio.run(inspect_cobalt_post(
+        url="https://www.youtube.com/watch?v=dQw4w9WgXcQ", base_url=local_api.base,
+    ))
+    assert result == (None,)
+    assert local_api.requests == [("POST", "/")]
+
+
+def test_inspection_preserves_carousel_types_but_never_returns_urls(local_api):
+    set_carousel(local_api)
+    result = asyncio.run(inspect_cobalt_post(url=INSTAGRAM_POST, base_url=local_api.base))
+    assert result == ("photo", "video")
+    assert local_api.requests == [("POST", "/")]
+
+
+def test_inspection_rejects_bad_carousel_before_reporting_any_items(local_api):
+    set_carousel(local_api)
+    local_api.reply["picker"][1]["url"] = "https://example.com/video.mp4"
+    with pytest.raises(EngineFailure):
+        asyncio.run(inspect_cobalt_post(url=INSTAGRAM_POST, base_url=local_api.base))
+    assert local_api.requests == [("POST", "/")]
+
+
+@pytest.mark.parametrize("source", ["https://www.youtube.com/playlist?list=PL123",
+                                    "https://www.youtube.com/@author",
+                                    "https://example.org/post"])
+def test_inspection_denies_non_posts_without_request(local_api, source):
+    with pytest.raises(EngineFailure):
+        asyncio.run(inspect_cobalt_post(url=source, base_url=local_api.base))
+    assert local_api.requests == []
