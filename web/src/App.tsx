@@ -1322,7 +1322,7 @@ export default function App() {
             {visiblePreview && <div className="options-block">
               <div className="field-title">{visiblePreview.kind === 'original' ? t('Original attachments') : visiblePreview.title}</div>
               {visiblePreview.kind === 'original'
-                ? <p className="muted" role="status">{t('Download all original attachments. Their type and size are checked when the download starts.')}</p>
+                ? <p className="muted" role="status">{t('Original items: {count}. All will be downloaded; type and size are checked when the download starts.').replace('{count}', String(visiblePreview.original_item_count))}</p>
                 : visiblePreview.kind === 'video'
                 ? <label>Available formats<select value={ytOverride.format} onChange={event => setYtOverride(value => ({ ...value, format: event.target.value }))}>
                     <option value={ytOverride.format}>Current: {ytOverride.format}</option>
