@@ -162,3 +162,34 @@ def test_cookie_test_cannot_certify_replacement_during_probe(client, settings, a
     assert response.json() == {"result": "inconclusive"}
     assert "authentication_status" not in client.get("/api/v1/cookies", headers=auth_headers).json()[0]
     assert not list(settings.data_dir.glob(".downloader-cookie-preview-*"))
+
+
+def test_original_fallback_never_downgrades_selected_or_provided_credentials(client, auth_headers, monkeypatch):
+    site = "www.instagram.com"
+    source = "https://www.instagram.com/p/ABC_123/"
+    content = CONTENT.replace(b"media.example.test", site.encode())
+    filename = name("alice", site)
+    routes = ("/api/v1/cookies/" + filename, "/api/v1/provided-cookies/" + site)
+    for route in routes:
+        assert client.put(route, headers=auth_headers,
+                          json={"content_base64": base64.b64encode(content).decode()}).status_code == 200
+    used = []
+
+    async def primary(url, *, max_entries, offset, cookie_file=None):
+        assert url == source and cookie_file.read_bytes() == content
+        used.append(cookie_file)
+        raise PreviewError("fixture primary failure", "unsupported_domain")
+
+    async def unexpected(*args, **kwargs):
+        raise AssertionError("Authenticated preview must never downgrade to public fallback")
+
+    monkeypatch.setattr("app.main.preflight_source_dns", lambda _: None)
+    monkeypatch.setattr("app.main.inspect_ytdlp", primary)
+    monkeypatch.setattr("app.background_services.BackgroundServices.inspect_cobalt", unexpected)
+    for extra in ({"cookies_file": filename}, {}):
+        response = client.post("/api/v1/preview", headers=auth_headers, json={
+            "url": source, "owner_id": "alice", "allow_original_fallback": True, **extra,
+        })
+        assert response.status_code == 422, response.text
+        assert response.json()["reason_code"] == "unsupported_domain"
+    assert len(used) == 2 and all(not path.exists() for path in used)
