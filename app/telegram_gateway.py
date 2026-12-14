@@ -57,6 +57,14 @@ class ScopeIn(BaseModel):
         return value
 
 
+class EligibilityIn(ScopeIn):
+    url: str = Field(min_length=8, max_length=4096)
+
+
+class EligibilityOut(BaseModel):
+    required: bool
+
+
 class StartIn(ScopeIn):
     api_id: int = Field(ge=1, le=2**31 - 1)
     api_hash: SecretStr = Field(min_length=32, max_length=32)
@@ -115,6 +123,11 @@ def telegram_router(coordinator, authenticate):
     async def status(payload: ScopeIn, response: Response):
         response.headers["Cache-Control"] = "no-store"
         return await invoke(coordinator.view(payload.owner_id))
+
+    @router.post("/eligibility", response_model=EligibilityOut)
+    async def eligibility(payload: EligibilityIn, response: Response):
+        response.headers["Cache-Control"] = "no-store"
+        return await invoke(coordinator.eligibility(payload.owner_id, payload.url))
 
     @router.post("/start", response_model=PhaseOut)
     async def start(payload: StartIn, response: Response):

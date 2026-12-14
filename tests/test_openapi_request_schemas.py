@@ -16,11 +16,12 @@ from app.schemas import (
     EngineSettingsIn, EnginePolicyIn, JobBatchCreate, JobCreate, MediaPreviewIn, TorrentManifestIn, DirectMetadataIn, PresetInput, CookieRemedyIn, CookieTestIn,
 )
 
-from app.telegram_gateway import ScopeIn, StartIn, CompleteIn
+from app.telegram_gateway import ScopeIn, StartIn, CompleteIn, EligibilityIn
 
 
 OPERATIONS = {
     ("post", "/telegram/connection/status"): ScopeIn,
+    ("post", "/telegram/connection/eligibility"): EligibilityIn,
     ("post", "/telegram/connection/start"): StartIn,
     ("post", "/telegram/connection/complete"): CompleteIn,
     ("post", "/telegram/connection/cancel"): ScopeIn,

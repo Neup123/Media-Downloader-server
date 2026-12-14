@@ -140,3 +140,13 @@ Signed Nextcloud link-first admission and native UI remain separate.
 The owner WebDAV smoke now constructs both test jobs through the same
 job factory; the second is validly queued then revoked before its
 worker dispatch to verify the execution-time check.
+
+
+The signed gateway can use `POST /api/v1/telegram/connection/eligibility`
+with an exact supported post URL and derived owner ID. A successful response
+contains only `required: true/false`. This is a local credential-selection
+check, not media detection, remote authorization or proof that a post is
+downloadable. It uses the same personal-first, public-only shared-account
+policy as admission. No provider request, secret, selected account metadata
+or shared-coverage flag is returned. Disabled runtime returns 404; invalid
+post returns 422. Submission and worker dispatch still recheck eligibility.
