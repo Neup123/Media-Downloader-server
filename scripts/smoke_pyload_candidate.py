@@ -161,7 +161,7 @@ async def verify_package_handoff(root, manager, settings, sessions, control):
                             assert view.status_code == 200 and view.headers["Cache-Control"] == "no-store"
                             body = view.json()
                             assert body["image_mime"] == "image/png" and body["seconds_remaining"] > 0
-                            assert base64.b64decode(body["image_base64"], validate=True).startswith(b"\\x89PNG\\r\\n\\x1a\\n")
+                            assert base64.b64decode(body["image_base64"], validate=True).startswith(bytes.fromhex("89504e470d0a1a0a"))
                             answer = {**scope, "verification_id": body["verification_id"], "answer": "fixture-manual-answer"}
                             denied = await client.post(prefix + "/answer", json={**answer, "owner_id": "other-owner"}, headers=control.headers)
                             assert denied.status_code == 404
