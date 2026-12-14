@@ -250,3 +250,99 @@ def test_playlist_size_fields_preserve_only_safe_exact_or_approximate_metadata()
         assert item["size_bytes"] is None
     for item in (third, invalid):
         assert item["size_estimate_bytes"] is None
+
+
+def test_cobalt_original_preview_is_explicit_and_never_advertises_formats(client, auth_headers, monkeypatch):
+    from app.discovery import PreviewError
+    seen = []
+    source = "https://www.instagram.com/p/ABC_123/"
+
+    async def primary(url, **kwargs):
+        seen.append(("primary", url))
+        raise PreviewError("original primary failure", "not_media")
+
+    async def inspect(_manager, url):
+        seen.append(("fallback", url))
+        return ("photo", "video")
+
+    monkeypatch.setattr("app.main.preflight_source_dns", lambda _: None)
+    monkeypatch.setattr("app.main.inspect_ytdlp", primary)
+    monkeypatch.setattr("app.background_services.BackgroundServices.inspect_cobalt", inspect)
+    base = {"url": source}
+    legacy = client.post("/api/v1/preview", headers=auth_headers, json=base)
+    assert legacy.status_code == 422
+    assert legacy.json() == {"detail": "original primary failure", "reason_code": "not_media"}
+    assert seen == [("primary", source)]
+    response = client.post("/api/v1/preview", headers=auth_headers,
+                           json={**base, "allow_original_fallback": True})
+    assert response.status_code == 200, response.text
+    result = response.json()
+    assert result["kind"] == "original" and result["extractor"] == "cobalt"
+    assert result["original_item_count"] == 2
+    assert result["entries"] == result["formats"] == result["subtitle_languages"] == []
+    assert result["thumbnail"] is None and result["duration"] is None
+    assert result["id"] == "" and result["entry_count"] == 0
+    assert result["has_more"] is False and result["next_offset"] is None
+    assert seen == [("primary", source), ("primary", source), ("fallback", source)]
+
+
+def test_cobalt_preview_never_masks_primary_or_credential_failures(client, auth_headers, monkeypatch):
+    from app.discovery import PreviewError
+    from app.db import EngineSetting
+    from app.engine_failures import EngineFailure, EngineFailureKind
+    source = "https://www.instagram.com/p/ABC_123/"
+    seen = []
+    reason = "unsupported_domain"
+
+    async def primary(url, **kwargs):
+        raise PreviewError("original failure", reason)
+
+    async def failing_fallback(_manager, url):
+        seen.append(url)
+        raise EngineFailure(EngineFailureKind.NETWORK, "PRIVATE_TUNNEL_MARKER")
+
+    monkeypatch.setattr("app.main.preflight_source_dns", lambda _: None)
+    monkeypatch.setattr("app.main.inspect_ytdlp", primary)
+    monkeypatch.setattr("app.background_services.BackgroundServices.inspect_cobalt", failing_fallback)
+    base = {"url": source, "allow_original_fallback": True}
+
+    def request(**extra):
+        return client.post("/api/v1/preview", headers=auth_headers, json={**base, **extra})
+
+    for reason in ("cookie_auth_required", "could_not_check", "item_not_found", "malformed_link"):
+        result = request()
+        assert result.status_code == 422 and result.json()["reason_code"] == reason
+    reason = "unsupported_domain"
+    assert request(offset=1).status_code == 422
+    assert request(allow_original_fallback="true").status_code == 422
+    assert seen == []
+    result = request()
+    assert result.status_code == 422
+    assert result.json() == {"detail": "original failure", "reason_code": reason}
+    assert seen == [source]
+
+    # Custom global settings would suppress the existing download fallback.
+    with client.app.state.session_factory() as session:
+        session.add(EngineSetting(engine="yt-dlp", settings={"format": "worst"}))
+        session.commit()
+    assert request().status_code == 422
+    assert seen == [source]
+
+
+def test_cobalt_preview_default_off_never_resolves(client, auth_headers, monkeypatch):
+    from app.discovery import PreviewError
+    source = "https://www.instagram.com/p/ABC_123/"
+
+    async def primary(url, **kwargs):
+        raise PreviewError("primary", "unsupported_domain")
+
+    async def unexpected(**kwargs):
+        raise AssertionError("Off/unavailable must not reach cobalt resolver")
+
+    monkeypatch.setattr("app.main.preflight_source_dns", lambda _: None)
+    monkeypatch.setattr("app.main.inspect_ytdlp", primary)
+    monkeypatch.setattr("app.adapters.cobalt_tunnel.inspect_cobalt_post", unexpected)
+    result = client.post("/api/v1/preview", headers=auth_headers,
+                         json={"url": source, "allow_original_fallback": True})
+    assert result.status_code == 422
+    assert result.json() == {"detail": "primary", "reason_code": "unsupported_domain"}
