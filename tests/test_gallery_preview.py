@@ -134,3 +134,35 @@ def test_authenticated_gallery_preview_dispatch_and_window(client, auth_headers,
     assert default.status_code == 200
     assert default.json()["kind"] == "video"
     assert calls[-1][0] == "yt-dlp"
+
+
+def test_chapter_metadata_uses_distinct_page_labels_and_preserves_window():
+    chapter_id = "01234567-89ab-cdef-0123-456789abcdef"
+    messages = [[Message.Directory, {"title": "A chapter"}]] + [
+        [Message.Url, f"https://cdn.example/{number}.png?token=hidden",
+         {"title": "A chapter", "filename": "opaque", "chapter_id": chapter_id, "page": number}]
+        for number in (25, 26, 27)
+    ]
+    result = summarize_gallery_messages(messages, 2, 24, chapter_id=chapter_id)
+    MediaPreviewOut.model_validate(result)
+    assert result["title"] == "A chapter"
+    assert [entry["title"] for entry in result["entries"]] == ["Page 25", "Page 26"]
+    assert [entry["index"] for entry in result["entries"]] == [25, 26]
+    assert result["next_offset"] == 26 and result["has_more"]
+    assert "token=" not in json.dumps(result) and chapter_id not in json.dumps(result)
+    # Identical metadata on ordinary galleries keeps its existing behavior.
+    generic = summarize_gallery_messages(messages, 2, 24)
+    assert [entry["title"] for entry in generic["entries"]] == ["A chapter", "A chapter"]
+
+
+@pytest.mark.parametrize("bad", [
+    {"page": 2}, {"page": "1"}, {"page": True}, {"page": None},
+    {"chapter_id": "wrong"}, {"chapter_id": None},
+])
+def test_chapter_metadata_rejects_mismatched_page_or_chapter(bad):
+    chapter_id = "01234567-89ab-cdef-0123-456789abcdef"
+    with pytest.raises(PreviewError, match="requested source and order"):
+        summarize_gallery_messages([
+            [Message.Url, "https://cdn.example/a.png",
+             {"title": "A chapter", "page": 1, "chapter_id": chapter_id, **bad}],
+        ], 2, chapter_id=chapter_id)
