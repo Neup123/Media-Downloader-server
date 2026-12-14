@@ -308,6 +308,14 @@ def test_guarded_connection_http_contract(settings, auth_headers, monkeypatch):
         assert post("complete", {**admin, "password": "fixture-password"}).json() == {"phase": "connected"}
         assert post("status", admin).json() == {"configured": True, "pending": None}
         assert post("status", bob).json() == {"configured": False, "pending": None}
+        public = "https://t.me/fixture_channel/123"
+        private = "https://t.me/c/123456789/123"
+        assert post("eligibility", {**bob, "url": public}).json() == {"required": False}
+        assert post("eligibility", {**bob, "url": private}).json() == {"required": True}
+        assert post("eligibility", {**admin, "url": private}).json() == {"required": False}
+        assert post("eligibility", {**bob, "url": "https://example.test/other"}).status_code == 422
+        assert post("eligibility", {**bob, "url": public}, {}).status_code == 401
+
         assert post("disconnect", bob).json() == {"removed": False, "remote_revoked": None}
         assert revoked == []
         assert post("status", admin).json()["configured"]
@@ -316,7 +324,10 @@ def test_guarded_connection_http_contract(settings, auth_headers, monkeypatch):
         assert post("start", {**alice, "api_id": 1, "api_hash": API_HASH,
                               "phone": PHONE}).json() == {"phase": "code_required"}
         assert post("complete", {**alice, "code": CODE}).json() == {"phase": "connected"}
+        assert post("eligibility", {**alice, "url": private}).json() == {"required": False}
         assert post("disconnect", alice).json() == {"removed": True, "remote_revoked": True}
+        assert post("eligibility", {**alice, "url": private}).json() == {"required": True}
+        assert post("eligibility", {**alice, "url": public}).json() == {"required": False}
         assert len(revoked) == 1
         assert post("status", admin).json()["configured"]
         assert post("status", alice).json() == {"configured": False, "pending": None}
