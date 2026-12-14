@@ -67,7 +67,9 @@ def test_real_shared_process_grace_reuse_and_logs(client, settings):
             await manager.acquire("cobalt", ids[0])
             assert service.process is child
             await manager.release("cobalt", ids[0])
-            await asyncio.sleep(.2)
+            async with asyncio.timeout(5):
+                while service.process is not None:
+                    await asyncio.sleep(.02)
             assert child.returncode is not None
             assert manager.status("cobalt")["state"] == "stopped"
             with manager.sessions() as session:
@@ -76,6 +78,71 @@ def test_real_shared_process_grace_reuse_and_logs(client, settings):
                 assert "phase" not in session.get(Job, ids[0]).progress
         finally:
             await manager.close()
+    asyncio.run(run())
+
+
+
+def test_close_does_not_cancel_idle_stop_in_progress(client, settings, monkeypatch):
+    async def run():
+        manager, ids = setup_service(client, settings, grace=.02)
+        service = manager.services["cobalt"]
+        entered = asyncio.Event()
+        proceed = asyncio.Event()
+        completed = asyncio.Event()
+        original = manager._stop
+
+        async def controlled_stop(name, job_id=None):
+            if name == "cobalt" and job_id is not None:
+                entered.set()
+                await proceed.wait()
+                await original(name, job_id)
+                completed.set()
+            else:
+                await original(name, job_id)
+
+        monkeypatch.setattr(manager, "_stop", controlled_stop)
+        closing = None
+        try:
+            await manager.acquire("cobalt", ids[0])
+            child = service.process
+            await manager.release("cobalt", ids[0])
+            await asyncio.wait_for(entered.wait(), 5)
+            closing = asyncio.create_task(manager.close())
+            await asyncio.sleep(0)
+            assert not closing.done()
+            proceed.set()
+            await asyncio.wait_for(closing, 5)
+            assert completed.is_set()
+            assert child.returncode is not None
+            assert service.process is None
+            assert service.state == ServiceState.STOPPED
+        finally:
+            proceed.set()
+            if closing is not None:
+                await asyncio.gather(closing, return_exceptions=True)
+            await manager.close()
+
+    asyncio.run(run())
+
+
+def test_interrupted_stop_reaped_before_new_boot(client, settings):
+    async def run():
+        manager, ids = setup_service(client, settings)
+        service = manager.services["cobalt"]
+        try:
+            await manager.acquire("cobalt", ids[0])
+            child = service.process
+            async with service.lock:
+                # Model cancellation after the stop transition but before
+                # reaping. The retained real child must be reaped first.
+                service.transition(ServiceState.STOPPING)
+                await manager._start("cobalt")
+            assert child.returncode is not None
+            assert service.process is not child
+            assert service.state == ServiceState.RUNNING
+        finally:
+            await manager.close()
+
     asyncio.run(run())
 
 
