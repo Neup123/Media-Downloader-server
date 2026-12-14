@@ -1,7 +1,8 @@
 """Real Chromium UI acceptance for global and per-download engine options.
 
 Runs against the production React dashboard and FastAPI/worker in disposable
-Docker Compose. No mocked browser API calls, no public test media.
+Docker Compose. The original-preview UI subtest intercepts only preview metadata;
+all delivery and settings acceptance use real services, no public test media.
 """
 from __future__ import annotations
 
@@ -95,6 +96,62 @@ def submitted_job(page, client: httpx.Client, engine: str, expected_overrides: d
     return await_completion(client, job["id"], engine)
 
 
+def check_original_preview(page, api: httpx.Client) -> None:
+    """Actual React/Chromium with a synthetic preview only; no provider call."""
+    source = "https://www.instagram.com/p/ABC_123/"
+    form = page.locator("section.submit-panel form")
+    calls = []
+
+    def fixture(route):
+        body = route.request.post_data_json
+        calls.append(body)
+        if body.get("allow_original_fallback") is True:
+            route.fulfill(json={"kind": "original", "title": "Original attachment",
+                                "extractor": "cobalt", "original_item_count": 2,
+                                "entries": [], "formats": []})
+        else:
+            route.fulfill(status=422, json={"detail": "Synthetic ordinary failure",
+                                            "reason_code": "unsupported_domain"})
+
+    page.route("**/api/v1/preview", fixture)
+    try:
+        # The disposable service must supply its real default configuration.
+        expected = next(row["defaults"] for row in api.get("/engines").json()
+                        if row["name"] == "yt-dlp")
+        actual = fetch_settings(api, "yt-dlp")
+        assert all(actual[key] == value for key, value in expected.items())
+        assert not actual.get("cookies_file")
+        form.locator("summary").first.click()
+        form.locator("select").first.select_option("yt-dlp")
+        form.locator('input[inputmode="url"]').fill(source)
+        inspect = form.get_by_role("button", name="Inspect media formats / playlist")
+        inspect.click()
+        expect(form.get_by_text("Original attachments", exact=True)).to_be_visible(timeout=30000)
+        expect(form.get_by_text("Original items: 2.", exact=False)).to_be_visible()
+        assert calls[-1] == {"url": source, "max_entries": 50, "allow_original_fallback": True}
+        assert form.get_by_text("Available formats", exact=False).count() == 0
+        assert form.locator(".preview-list").count() == 0
+        # A custom selection removes the original-only result and prevents
+        # capability negotiation on the next inspection.
+        playlist = form.get_by_label("Allow playlist downloads")
+        playlist.check()
+        expect(form.get_by_text("Original attachments", exact=True)).to_be_hidden()
+        with page.expect_response(lambda r: r.url.endswith("/api/v1/preview")):
+            inspect.click()
+        assert "allow_original_fallback" not in calls[-1]
+        playlist.uncheck()
+        inspect.click()
+        expect(form.get_by_text("Original attachments", exact=True)).to_be_visible()
+        form.locator('input[inputmode="url"]').fill("https://example.org/another")
+        expect(form.get_by_text("Original attachments", exact=True)).to_be_hidden()
+        print("Real Chromium: original preview negotiation, no format picker, custom settings and source invalidation PASS (synthetic preview)", flush=True)
+    finally:
+        page.unroute("**/api/v1/preview", fixture)
+        form.locator("select").first.select_option("auto")
+        form.locator('input[inputmode="url"]').fill("")
+        form.locator("summary").first.click()
+
+
 def run_browser_acceptance() -> None:
     with httpx.Client(
         base_url=BASE_URL + "/api/v1",
@@ -184,6 +241,7 @@ def run_browser_acceptance() -> None:
             ).click()
             assert page.locator(".layout > section").first.get_attribute("class").find("submit-panel") >= 0
             assert page.locator(".submit-panel form button.download-submit").count() == 1
+            check_original_preview(page, api)
             if page.locator(".first-run").count():
                 assert page.locator(".submit-panel").evaluate(
                     "(hero) => Boolean(hero.compareDocumentPosition(document.querySelector('.first-run')) & Node.DOCUMENT_POSITION_FOLLOWING)"
