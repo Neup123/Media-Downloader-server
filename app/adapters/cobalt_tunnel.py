@@ -143,14 +143,42 @@ async def _resolve(client, base, url, api_key):
     return [(_tunnel_url(base, target), name, None)]
 
 
-async def run_cobalt_tunnel(*, url: str, base_url: str, workdir: Path,
-                            on_progress, on_log, is_cancelled, api_key: str | None = None) -> list[Path]:
+def _resolution_endpoint(url: str, base_url: str, api_key: str | None) -> str:
     if not eligible_single_post(url):
         raise EngineFailure(EngineFailureKind.UNSUPPORTED, "Not an admitted single-post cobalt source")
     base = _base_endpoint(base_url)
     if api_key is not None and (not isinstance(api_key, str) or not re.fullmatch(
             r"[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}", api_key)):
         raise ValueError("Invalid local cobalt API key")
+    return base
+
+
+async def inspect_cobalt_post(*, url: str, base_url: str, api_key: str | None = None) -> tuple[str | None, ...]:
+    """Resolve the same admitted post as the worker, without fetching media.
+
+    The caller must own a live guarded service lease. This returns only an
+    ordered tuple of reported item kinds; None means the tunnel's media type
+    is not yet known. Never expose a filename, tunnel URL, thumbnail, upstream
+    error or credential. This is resolver evidence, not proof of delivery.
+    """
+    base = _resolution_endpoint(url, base_url, api_key)
+    try:
+        # A read-only probe has an absolute deadline, even if a peer drips
+        # response chunks within the per-operation HTTP timeout.
+        async with asyncio.timeout(30):
+            async with httpx.AsyncClient(timeout=httpx.Timeout(30.0, connect=5.0),
+                                         trust_env=False, follow_redirects=False) as client:
+                items = await _resolve(client, base, url, api_key)
+                return tuple(kind for _, _, kind in items)
+    except TimeoutError:
+        raise EngineFailure(EngineFailureKind.TIMEOUT, "cobalt local inspection timed out") from None
+    except httpx.HTTPError:
+        raise EngineFailure(EngineFailureKind.NETWORK, "cobalt local inspection failed") from None
+
+
+async def run_cobalt_tunnel(*, url: str, base_url: str, workdir: Path,
+                            on_progress, on_log, is_cancelled, api_key: str | None = None) -> list[Path]:
+    base = _resolution_endpoint(url, base_url, api_key)
     workdir.mkdir(parents=True, exist_ok=True)
     partial = None
     outputs = []
