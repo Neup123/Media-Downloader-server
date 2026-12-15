@@ -19,6 +19,7 @@ from app.engine_failures import EngineFailure, EngineFailureKind
 from app.security import UnsafeUrlError, validate_target_url
 
 MAX_RESPONSE_BYTES = 64 * 1024
+RESOLUTION_TIMEOUT_SECONDS = 30
 MEDIA_TYPE_PREFIXES = ("video/", "audio/", "image/")
 MEDIA_TYPES = {"application/octet-stream", "application/ogg"}
 
@@ -165,7 +166,7 @@ async def inspect_cobalt_post(*, url: str, base_url: str, api_key: str | None = 
     try:
         # A read-only probe has an absolute deadline, even if a peer drips
         # response chunks within the per-operation HTTP timeout.
-        async with asyncio.timeout(30):
+        async with asyncio.timeout(RESOLUTION_TIMEOUT_SECONDS):
             async with httpx.AsyncClient(timeout=httpx.Timeout(30.0, connect=5.0),
                                          trust_env=False, follow_redirects=False) as client:
                 items = await _resolve(client, base, url, api_key)
@@ -193,7 +194,13 @@ async def run_cobalt_tunnel(*, url: str, base_url: str, workdir: Path,
                                      trust_env=False, follow_redirects=False) as client:
             if await is_cancelled():
                 raise asyncio.CancelledError
-            items = await _resolve(client, base, url, api_key)
+            # Bound metadata resolution independently of media streaming.
+            # Per-read HTTP timeouts alone permit an indefinitely dripping peer.
+            try:
+                async with asyncio.timeout(RESOLUTION_TIMEOUT_SECONDS):
+                    items = await _resolve(client, base, url, api_key)
+            except TimeoutError:
+                raise EngineFailure(EngineFailureKind.TIMEOUT, "cobalt local resolution timed out") from None
             await on_log("Starting local cobalt media tunnel")
             for index, (target, stem, kind) in enumerate(items):
                 if await is_cancelled():
