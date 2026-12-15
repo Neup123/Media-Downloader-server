@@ -226,6 +226,51 @@ async def verify_package_handoff(root, manager, settings, sessions, control):
         thread.join(timeout=5)
 
 
+async def verify_dual_service_control(control):
+    """Same Core, real candidate processes, no provider or package requests."""
+    manager = control.manager
+    assert manager.activation_available("cobalt")
+    ports = {"pyload": (8000,), "cobalt": (9000, 9001)}
+    async with control.client() as client:
+        async def verify(active):
+            async with asyncio.timeout(15):
+                while any(listening(port) != (name in active)
+                          for name, group in ports.items() for port in group):
+                    await asyncio.sleep(.1)
+            for name in ports:
+                response = await client.get(f"/api/v1/engines/{name}/settings", headers=control.headers)
+                assert response.status_code == 200
+                view = response.json()
+                assert view["state"] == ("running" if name in active else "stopped")
+                assert view["settings"]["mode"] == ("always" if name in active else "off")
+                child = manager.services[name].process
+                assert (child is not None and child.returncode is None) == (name in active)
+
+        async def save(name, mode):
+            response = await client.put(f"/api/v1/engines/{name}/settings",
+                                        headers=control.headers, json={"settings": {"mode": mode}})
+            assert response.status_code == 200
+            assert response.json()["service_error"] is None
+
+        await verify(set())
+        for first, second in (("pyload", "cobalt"), ("cobalt", "pyload")):
+            await save(first, "always")
+            await verify({first})
+            first_process = manager.services[first].process
+            await save(second, "always")
+            await verify({first, second})
+            second_process = manager.services[second].process
+            assert manager.services[first].process is first_process
+            await save(first, "off")
+            await verify({second})
+            assert first_process.returncode is not None
+            assert manager.services[second].process is second_process
+            await save(second, "off")
+            await verify(set())
+            assert second_process.returncode is not None
+    print("NATIVE_DUAL_SERVICE_ADMIN_INDEPENDENCE=PASS", flush=True)
+
+
 async def smoke():
     installed = subprocess.check_output(
         [INTERPRETER, "-c", "from importlib.metadata import version; print(version('pyload-ng'))"],
@@ -274,11 +319,20 @@ async def smoke():
                             pyload_isolated_fixture_owner="admin" if webdav else None,
                             pyload_api_key=key, pyload_shared_root=downloads,
                             pyload_command=json.dumps(command))
+        dual = os.getenv("NATIVE_DUAL_SERVICE_SMOKE") == "1"
+        if dual:
+            from dataclasses import replace
+            assert not webdav and not settings.pyload_isolated_candidate_worker
+            assert set(name for _, name in socket.if_nameindex()) == {"lo"}
+            settings = replace(settings, cobalt_guarded_runtime=True)
         control = NativeServiceControl(settings, "pyload")
         manager = control.manager
         sessions = control.app.state.session_factory
         try:
             await control.verify_initial()
+            if dual:
+                await verify_dual_service_control(control)
+                return
             # No global WebDAV settings: the owned fixture must use its encrypted
             # per-job delivery snapshot, never an administrator fallback.
 
