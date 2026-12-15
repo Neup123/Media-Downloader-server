@@ -7,7 +7,7 @@ from threading import Thread
 import pytest
 
 from app.adapters.cobalt_tunnel import eligible_single_post, inspect_cobalt_post, run_cobalt_tunnel
-from app.engine_failures import EngineFailure
+from app.engine_failures import EngineFailure, EngineFailureKind
 
 
 @pytest.mark.parametrize("url", [
@@ -291,3 +291,24 @@ def test_inspection_denies_non_posts_without_request(local_api, source):
     with pytest.raises(EngineFailure):
         asyncio.run(inspect_cobalt_post(url=source, base_url=local_api.base))
     assert local_api.requests == []
+
+
+def test_download_resolution_has_absolute_deadline(local_api, tmp_path, monkeypatch):
+    from app.adapters import cobalt_tunnel
+
+    cancelled = []
+
+    async def stalled_resolution(*args):
+        try:
+            await asyncio.sleep(60)
+        finally:
+            cancelled.append(True)
+
+    monkeypatch.setattr(cobalt_tunnel, "RESOLUTION_TIMEOUT_SECONDS", 0.01)
+    monkeypatch.setattr(cobalt_tunnel, "_resolve", stalled_resolution)
+    with pytest.raises(EngineFailure, match="local resolution timed out") as exc:
+        run(local_api, tmp_path)
+    assert exc.value.kind == EngineFailureKind.TIMEOUT
+    assert cancelled == [True]
+    assert not local_api.requests
+    assert not list(tmp_path.iterdir())
