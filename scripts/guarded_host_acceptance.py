@@ -112,6 +112,16 @@ def verify(compose: list[str]) -> dict[str, object]:
         if reject_packets(private_after, cidr) <= count:
             raise AcceptanceError("Private IPv4 probe did not hit the kernel REJECT policy")
 
+    # Benchmark and carrier-grade NAT space must also hit the kernel rules.
+    extra_targets = {"198.18.0.0/15": "198.18.0.1", "100.64.0.0/10": "100.64.0.1"}
+    extra_before = {cidr: reject_packets(private_after, cidr) for cidr in extra_targets}
+    for target in extra_targets.values():
+        reject_probe(compose, target)
+    extra_after = require_ok(compose, table_command, "Special-use IPv4 rule counters")
+    for cidr, count in extra_before.items():
+        if reject_packets(extra_after, cidr) <= count:
+            raise AcceptanceError("Special-use IPv4 probe did not hit the kernel REJECT policy")
+
     # Actual API 307 redirect, then follow it from the downloader namespace.
     target = "169.254.169.254"
     location = require_ok(compose, [
@@ -123,7 +133,7 @@ def verify(compose: list[str]) -> dict[str, object]:
     ], "Controlled local redirect")
     if location != f"http://{target}/healthz":
         raise AcceptanceError("Controlled redirect was not emitted as expected")
-    redirect_before = reject_packets(private_after, "169.254.0.0/16")
+    redirect_before = reject_packets(extra_after, "169.254.0.0/16")
     reject_probe(compose, target, redirect=True)
     redirected = require_ok(compose, table_command, "IPv4 rule counters")
     if reject_packets(redirected, "169.254.0.0/16") <= redirect_before:
@@ -145,6 +155,7 @@ def verify(compose: list[str]) -> dict[str, object]:
         "private_dns_override": "blocked_by_ipv4_reject_counter",
         "rfc1918_10_and_192_ranges": "blocked_by_ipv4_reject_counters",
         "rfc1918_172_range": "blocked_by_ipv4_reject_counter",
+        "benchmark_and_shared_ipv4": "blocked_by_ipv4_reject_counters",
         "metadata_destination": "blocked_by_ipv4_reject_counter",
         "loopback_destination": "blocked_by_ipv4_reject_counter",
         "actual_http_redirect": "blocked_by_ipv4_reject_counter",
