@@ -21,12 +21,20 @@ class AcceptanceError(RuntimeError):
 
 def reject_packets(table: str, cidr: str) -> int:
     """Extract the actual IPv4 REJECT rule packet counter from iptables -nvxL."""
+    matches = []
     for line in table.splitlines():
         columns = line.split()
-        # pkts bytes target prot opt in out source destination ...
-        if len(columns) >= 9 and columns[2] == "REJECT" and columns[8] == cidr:
-            return int(columns[0])
-    raise AcceptanceError("Missing REJECT counter for required destination policy")
+        # Only the unrestricted destination rule is evidence for this policy.
+        # A protocol-, interface- or source-specific rule is not equivalent.
+        if len(columns) >= 9 and columns[2:9] == [
+            "REJECT", "all", "--", "*", "*", "0.0.0.0/0", cidr,
+        ] and columns[9:] in ([], ["reject-with", "icmp-port-unreachable"]):
+            if not columns[0].isascii() or not columns[0].isdecimal():
+                raise AcceptanceError("Malformed IPv4 REJECT packet counter")
+            matches.append(int(columns[0]))
+    if len(matches) != 1:
+        raise AcceptanceError("Missing or ambiguous REJECT counter for required destination policy")
+    return matches[0]
 
 
 def ipv6_reject_packets(table: str, destination: str, *, inverted: bool = False) -> int:

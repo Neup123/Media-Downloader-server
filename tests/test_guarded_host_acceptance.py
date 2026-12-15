@@ -167,3 +167,16 @@ def test_ipv6_reachable_target_fails_acceptance():
     with patch("scripts.guarded_host_acceptance.run_on_host", side_effect=fake_run):
         with pytest.raises(AcceptanceError, match="Forbidden IPv6"):
             verify_ipv6(["docker", "compose"])
+
+
+@pytest.mark.parametrize("mutation", [
+    lambda text: text.replace("REJECT all", "REJECT tcp"),
+    lambda text: text.replace("* * 0.0.0.0/0", "* eth0 0.0.0.0/0"),
+    lambda text: text.replace("0.0.0.0/0", "10.0.0.0/8"),
+    lambda text: text.replace("reject-with", "tcp dpt:80 reject-with"),
+    lambda text: text + text,
+    lambda text: text.replace(" 7 350 REJECT", " invalid 350 REJECT"),
+])
+def test_ipv4_counter_rejects_noncanonical_or_ambiguous_evidence(mutation):
+    with pytest.raises(AcceptanceError):
+        reject_packets(mutation(table(meta=7)), "169.254.0.0/16")
