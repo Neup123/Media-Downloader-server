@@ -128,3 +128,65 @@ def test_activation_available_reports_candidate_installation_not_fixture(setting
     monkeypatch.setattr("app.background_services.shutil.which", lambda _: None)
     with TestClient(create_app(config, start_worker=False)) as client:
         assert client.get("/api/v1/engines/cobalt/settings", headers=auth_headers).json()["activation_available"] is False
+
+
+@pytest.mark.parametrize("first,second", [("pyload", "cobalt"), ("cobalt", "pyload")])
+def test_admin_controls_two_independent_service_processes(settings, auth_headers, first, second):
+    """Actual child listeners via Core HTTP; fixture daemons, no provider traffic."""
+    with socket.socket() as a, socket.socket() as b:
+        a.bind(("127.0.0.1", 0))
+        b.bind(("127.0.0.1", 0))
+        ports = {"pyload": a.getsockname()[1], "cobalt": b.getsockname()[1]}
+    def command(port):
+        return json.dumps([sys.executable, "-u", "-c",
+            "import http.server; "
+            f"http.server.HTTPServer(('127.0.0.1', {port}), http.server.SimpleHTTPRequestHandler).serve_forever()"])
+    config = replace(settings,
+        pyload_api_url=f"http://127.0.0.1:{ports['pyload']}",
+        pyload_command=command(ports["pyload"]),
+        pyload_api_key="fixture-local-key",
+        cobalt_api_url=f"http://127.0.0.1:{ports['cobalt']}",
+        cobalt_command=command(ports["cobalt"]))
+    # The pyLoad readiness endpoint needs a real 200 rather than a static-file 404.
+    config = replace(config, pyload_command=json.dumps([sys.executable, "-u", "-c",
+        "from http.server import HTTPServer, BaseHTTPRequestHandler\n"
+        "class Handler(BaseHTTPRequestHandler):\n"
+        " def do_GET(self):\n"
+        "  ok = self.path == '/api/get_server_version' and self.headers.get('X-API-Key') == 'fixture-local-key'\n"
+        "  self.send_response(200 if ok else 403); self.end_headers()\n"
+        f"HTTPServer(('127.0.0.1', {ports['pyload']}), Handler).serve_forever()"]))
+    app = create_app(config, start_worker=True)
+    with TestClient(app) as client:
+        def path(name):
+            return f"/api/v1/engines/{name}/settings"
+        def set_mode(name, mode):
+            reply = client.put(path(name), headers=auth_headers, json={"settings": {"mode": mode}})
+            assert reply.status_code == 200
+            assert reply.json()["settings"] == {"mode": mode}
+            assert reply.json()["state"] == ("running" if mode == "always" else "stopped")
+            assert reply.json()["service_error"] is None
+        def verify(active):
+            for name, port in ports.items():
+                reply = client.get(path(name), headers=auth_headers)
+                assert reply.status_code == 200
+                assert reply.json()["state"] == ("running" if name in active else "stopped")
+                assert listening(port) == (name in active)
+        verify(set())
+        for name in ports:
+            assert client.put(path(name), json={"settings": {"mode": "always"}}).status_code == 401
+        verify(set())
+        set_mode(first, "always")
+        verify({first})
+        set_mode(second, "always")
+        verify({first, second})
+        set_mode(first, "off")
+        verify({second})
+        set_mode(first, "always")
+        verify({first, second})
+        set_mode(second, "off")
+        verify({first})
+        set_mode(first, "off")
+        verify(set())
+        set_mode(second, "always")
+        verify({second})
+    assert not any(listening(port) for port in ports.values())
