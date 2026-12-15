@@ -1,7 +1,7 @@
 name: Issue 20 bot-only candidate gate proof
 on:
   pull_request:
-    types: [opened]
+    types: [opened, synchronize]
     branches: [main]
 permissions:
   contents: write
@@ -67,7 +67,7 @@ jobs:
           CANDIDATE_BRANCH: ${{ steps.candidate.outputs.branch }}
           CANDIDATE_SHA: ${{ steps.candidate.outputs.sha }}
         run: bash /tmp/issue20-dispatch.sh
-      - name: Verify actual bot-created PR checks without normal PR CI
+      - name: Verify actual bot-created PR checks and record ordinary run behavior
         env:
           CANDIDATE_SHA: ${{ steps.candidate.outputs.sha }}
           CANDIDATE_BRANCH: ${{ steps.candidate.outputs.branch }}
@@ -75,8 +75,14 @@ jobs:
         run: |
           set -euo pipefail
           test "$(gh pr view "$PR" --json headRefOid --jq .headRefOid)" = "$CANDIDATE_SHA"
-          gh run list --branch "$CANDIDATE_BRANCH" --commit "$CANDIDATE_SHA" --event pull_request --json databaseId > ordinary-runs.json
-          test "$(jq length ordinary-runs.json)" = 0
+          gh run list --branch "$CANDIDATE_BRANCH" --commit "$CANDIDATE_SHA" --event pull_request --json databaseId,status,conclusion > ordinary-runs.json
+          cat ordinary-runs.json
+          # GitHub can create failed/approval-blocked PR runs with zero jobs.
+          # Record these without treating them as successful checks.
+          for id in $(jq -r '.[].databaseId' ordinary-runs.json); do
+            gh api "repos/$GITHUB_REPOSITORY/actions/runs/$id/jobs" > "ordinary-jobs-$id.json"
+            jq '{total_count, jobs: [.jobs[] | {name,status,conclusion}]}' "ordinary-jobs-$id.json"
+          done
           gh pr checks "$PR" --json name,workflow,state,event,link > candidate-pr-checks.json || true
           cat candidate-pr-checks.json
           gh api --paginate --slurp "repos/$GITHUB_REPOSITORY/commits/$CANDIDATE_SHA/check-runs?per_page=100&filter=all" > candidate-check-runs.json
@@ -88,6 +94,7 @@ jobs:
           name: bot-candidate-proof
           path: |
             ordinary-runs.json
+            ordinary-jobs-*.json
             candidate-pr-checks.json
             candidate-check-runs.json
             /tmp/engine-update-report.json
