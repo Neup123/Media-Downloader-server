@@ -1,0 +1,99 @@
+name: Issue 20 bot-only candidate gate proof
+on:
+  pull_request:
+    types: [opened]
+    branches: [main]
+permissions:
+  contents: write
+  pull-requests: write
+  actions: write
+  checks: read
+jobs:
+  bot-candidate-proof:
+    if: github.repository == 'Neup123/Media-Downloader-server' && github.event.pull_request.head.repo.full_name == github.repository && github.head_ref == 'proof/20-bot-candidate-20261215'
+    runs-on: ubuntu-latest
+    timeout-minutes: 70
+    env:
+      GH_TOKEN: ${{ github.token }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event.pull_request.head.sha }}
+          persist-credentials: true
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.13"
+      - name: Extract reviewed dispatcher before switching source
+        run: |
+          python -m pip install PyYAML==6.0.2
+          python - <<'PY'
+          import yaml
+          from pathlib import Path
+          config = yaml.safe_load(Path(".github/workflows/pinned-engine-updates.yml").read_text())
+          steps = config["jobs"]["candidate-gate"]["steps"]
+          step = next(s for s in steps if s.get("name") == "Dispatch and await independent required candidate CI")
+          Path("/tmp/issue20-dispatch.sh").write_text(step["run"])
+          PY
+      - name: Create a bot-only candidate with a real pin update if available
+        id: candidate
+        run: |
+          set -euo pipefail
+          git fetch origin main
+          branch="automatic/engine-update-$GITHUB_RUN_ID"
+          git switch -c "$branch" origin/main
+          python -m scripts.engine_updates --report /tmp/engine-update-report.json --apply
+          if git diff --quiet -- requirements.txt; then
+            echo "No eligible Python update; using an explicitly metadata-only probe"
+            mkdir -p evidence/issue20
+            printf 'Bot-only CI attribution proof run %s; no version bump.\n' "$GITHUB_RUN_ID" > "evidence/issue20/bot-proof-$GITHUB_RUN_ID.txt"
+            git add "evidence/issue20/bot-proof-$GITHUB_RUN_ID.txt"
+            echo "real_update=false" >> "$GITHUB_OUTPUT"
+          else
+            git add requirements.txt
+            echo "real_update=true" >> "$GITHUB_OUTPUT"
+          fi
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git commit -m "test: isolated bot-created candidate for issue 20"
+          git push origin HEAD:"$branch"
+          sha=$(git rev-parse HEAD)
+          echo "branch=$branch" >> "$GITHUB_OUTPUT"
+          echo "sha=$sha" >> "$GITHUB_OUTPUT"
+          gh pr create --base main --head "$branch" --draft --title "DO NOT MERGE: issue 20 bot-only CI proof $GITHUB_RUN_ID" --body "Temporary bot-generated proof, not a production candidate. Do not merge. No publication or approval change."
+          number=$(gh pr view "$branch" --json number --jq .number)
+          echo "number=$number" >> "$GITHUB_OUTPUT"
+      - name: Exercise production exact-head CI dispatcher
+        env:
+          CANDIDATE_BRANCH: ${{ steps.candidate.outputs.branch }}
+          CANDIDATE_SHA: ${{ steps.candidate.outputs.sha }}
+        run: bash /tmp/issue20-dispatch.sh
+      - name: Verify actual bot-created PR checks without normal PR CI
+        env:
+          CANDIDATE_SHA: ${{ steps.candidate.outputs.sha }}
+          CANDIDATE_BRANCH: ${{ steps.candidate.outputs.branch }}
+          PR: ${{ steps.candidate.outputs.number }}
+        run: |
+          set -euo pipefail
+          test "$(gh pr view "$PR" --json headRefOid --jq .headRefOid)" = "$CANDIDATE_SHA"
+          gh run list --branch "$CANDIDATE_BRANCH" --commit "$CANDIDATE_SHA" --event pull_request --json databaseId > ordinary-runs.json
+          test "$(jq length ordinary-runs.json)" = 0
+          gh pr checks "$PR" --json name,workflow,state,event,link > candidate-pr-checks.json || true
+          cat candidate-pr-checks.json
+          gh api --paginate --slurp "repos/$GITHUB_REPOSITORY/commits/$CANDIDATE_SHA/check-runs?per_page=100&filter=all" > candidate-check-runs.json
+          python -m scripts.required_pr_checks candidate-pr-checks.json
+          echo BOT_ONLY_PR_REQUIRED_CHECKS=PASS
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: bot-candidate-proof
+          path: |
+            ordinary-runs.json
+            candidate-pr-checks.json
+            candidate-check-runs.json
+            /tmp/engine-update-report.json
+          if-no-files-found: warn
+      - name: Close temporary bot PR without merging
+        if: always() && steps.candidate.outputs.number != ''
+        env:
+          PR: ${{ steps.candidate.outputs.number }}
+        run: gh pr close "$PR" --comment "Isolated proof complete; see workflow $GITHUB_RUN_ID. Never merged or published."
