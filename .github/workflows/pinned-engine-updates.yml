@@ -23,6 +23,7 @@ permissions:
   pull-requests: write
   issues: write
   actions: write
+  checks: read
 
 # Serialize the entire candidate -> gate -> merge/release transaction.
 concurrency:
@@ -288,6 +289,7 @@ jobs:
           for workflow in test.yml live-nextcloud-e2e.yml; do
             gh workflow run "$workflow" --ref "$CANDIDATE_BRANCH" --repo "$GITHUB_REPOSITORY"
           done
+          printf '{}\n' > candidate-dispatched-runs.json
           deadline=$((SECONDS + 2700))
           for workflow in test.yml live-nextcloud-e2e.yml; do
             while :; do
@@ -299,7 +301,15 @@ jobs:
                 test "$(jq -r '.[0].headSha' <<< "$runs")" = "$CANDIDATE_SHA"
                 if [[ "$(jq -r '.[0].status' <<< "$runs")" == completed ]]; then
                   test "$(jq -r '.[0].conclusion' <<< "$runs")" = success
-                  echo "Required workflow $workflow passed: $(jq -r '.[0].databaseId' <<< "$runs")"
+                  run_id=$(jq -r '.[0].databaseId' <<< "$runs")
+                  case "$workflow" in
+                    test.yml) workflow_name=Test ;;
+                    live-nextcloud-e2e.yml) workflow_name="Live Nextcloud WebDAV E2E" ;;
+                    *) exit 1 ;;
+                  esac
+                  jq --arg name "$workflow_name" --argjson id "$run_id" '. + {($name): $id}' candidate-dispatched-runs.json > candidate-dispatched-runs.tmp
+                  mv candidate-dispatched-runs.tmp candidate-dispatched-runs.json
+                  echo "Required workflow $workflow passed: $run_id"
                   break
                 fi
               elif [[ "$count" != 0 ]]; then
@@ -328,8 +338,23 @@ jobs:
           fi
           # Inline acceptance is not a substitute for the PR's actual required checks.
           # Missing, pending or failed PR checks leave the candidate unmerged.
-          gh pr checks "$number" --repo "$GITHUB_REPOSITORY" --json name,workflow,state > candidate-pr-checks.json
-          python -m scripts.required_pr_checks candidate-pr-checks.json
+          # The PR rollup omits workflow_dispatch jobs on bot-created PRs.
+          # Enforce the identical four job identities using GitHub's commit checks,
+          # bound to the exact successful dispatch run IDs. GitHub merge rules
+          # remain authoritative; never use --admin or synthesize check statuses.
+          gh api --paginate --slurp "repos/$GITHUB_REPOSITORY/commits/$candidate_sha/check-runs?per_page=100&filter=all" > candidate-check-runs.json
+          CANDIDATE_SHA="$candidate_sha" python - <<'PY'
+          import json, os
+          from pathlib import Path
+          from scripts.required_pr_checks import verify_dispatched_checks
+          pages = json.loads(Path("candidate-check-runs.json").read_text())
+          runs = json.loads(Path("candidate-dispatched-runs.json").read_text())
+          verify_dispatched_checks([c for page in pages for c in page["check_runs"]],
+                                   os.environ["CANDIDATE_SHA"], os.environ["GITHUB_REPOSITORY"], runs)
+          print("All four exact dispatched Core checks succeeded")
+          PY
+          # Retain native PR rollup as diagnostics, not as the source for dispatch jobs.
+          gh pr checks "$number" --repo "$GITHUB_REPOSITORY" --json name,workflow,state > candidate-pr-checks.json || true
           test "$(gh pr view "$number" --json headRefOid --jq .headRefOid)" = "$candidate_sha"
           # Inline acceptance ran on the exact candidate tree, not on a newer main.
           test "$(git ls-remote origin refs/heads/main | cut -f1)" = "$(git rev-parse "$candidate_sha^")"
@@ -444,6 +469,8 @@ jobs:
           path: |
             engine-update-diagnostics.txt
             candidate-pr-checks.json
+            candidate-check-runs.json
+            candidate-dispatched-runs.json
             engine-update-release.md
           retention-days: 30
 

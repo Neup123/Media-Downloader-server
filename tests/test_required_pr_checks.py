@@ -42,7 +42,7 @@ def test_other_workflow_and_duplicate_failures_cannot_satisfy_gate():
 
 def test_promotion_requires_actual_checks_and_exact_head():
     workflow = (Path(__file__).resolve().parents[1] / ".github/workflows/pinned-engine-updates.yml").read_text()
-    assert workflow.index("gh pr checks") < workflow.index("python -m scripts.required_pr_checks") < workflow.index("gh pr merge")
+    assert workflow.index("verify_dispatched_checks") < workflow.index("gh pr merge")
     assert '--match-head-commit "$candidate_sha"' in workflow
     assert "DOWNLOADER_AUTOMATED_RELEASES_APPROVED == 'true'" in workflow
     assert "gh pr merge --admin" not in workflow
@@ -109,3 +109,27 @@ def test_actual_required_workflows_are_unfiltered_for_protected_main():
     rollout = (root / "docs/protected-main-rollout.md").read_text(encoding="utf-8")
     for name, context in REQUIRED:
         assert f"| {name} | {context} |" in rollout
+
+
+def test_dispatched_checks_require_exact_sha_run_app_and_success():
+    from copy import deepcopy
+    from scripts.required_pr_checks import verify_dispatched_checks
+
+    sha = "a" * 40
+    repo = "Neup123/Media-Downloader-server"
+    runs = {"Test": 100, "Live Nextcloud WebDAV E2E": 200}
+    rows = [{"name": name, "head_sha": sha, "status": "completed",
+             "conclusion": "success", "app": {"slug": "github-actions"},
+             "details_url": f"https://github.com/{repo}/actions/runs/{runs[workflow]}/job/{i}"}
+            for i, (workflow, name) in enumerate(sorted(REQUIRED), 1)]
+    verify_dispatched_checks(rows, sha, repo, runs)
+    for field, value in (("head_sha", "b" * 40), ("conclusion", "failure"),
+                         ("status", "in_progress"), ("app", {"slug": "other"}),
+                         ("details_url", "https://github.com/other/repo/actions/runs/100/job/1")):
+        bad = deepcopy(rows)
+        bad[0][field] = value
+        with pytest.raises(ValueError):
+            verify_dispatched_checks(bad, sha, repo, runs)
+    for bad in (rows[1:], rows + [rows[0]]):
+        with pytest.raises(ValueError):
+            verify_dispatched_checks(bad, sha, repo, runs)

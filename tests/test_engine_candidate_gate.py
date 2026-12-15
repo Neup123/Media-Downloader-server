@@ -161,7 +161,7 @@ def test_workflow_captures_unteeed_gates_and_keeps_credential_masks_out_of_stdou
     workflow = yaml.safe_load((ROOT / ".github/workflows/pinned-engine-updates.yml").read_text())
     assert workflow["permissions"] == {
         "contents": "write", "packages": "write", "pull-requests": "write", "issues": "write",
-        "actions": "write"
+        "actions": "write", "checks": "read"
     }
     steps = workflow["jobs"]["candidate-gate"]["steps"]
     for name, log in (

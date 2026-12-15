@@ -83,7 +83,7 @@ def test_update_workflow_is_gated_and_has_blocked_issue_path():
     assert workflow["concurrency"]["cancel-in-progress"] is False
     assert workflow["permissions"] == {
         "contents": "write", "packages": "write", "pull-requests": "write", "issues": "write",
-        "actions": "write"
+        "actions": "write", "checks": "read"
     }
     steps = workflow["jobs"]["candidate-gate"]["steps"]
     descriptions = [step.get("name", "") for step in steps]
@@ -189,7 +189,7 @@ def test_candidate_dispatch_preserves_independent_required_check_gate():
     assert "conclusion" in dispatch["run"] and "= success" in dispatch["run"]
     assert "Ambiguous candidate CI runs" in dispatch["run"]
     assert 'gh pr checks "$number"' in merge["run"]
-    assert "python -m scripts.required_pr_checks" in merge["run"]
+    assert "verify_dispatched_checks" in merge["run"]
     assert "--match-head-commit" in merge["run"]
     for filename in ("test.yml", "live-nextcloud-e2e.yml"):
         required = yaml.safe_load((root / ".github/workflows" / filename).read_text())
