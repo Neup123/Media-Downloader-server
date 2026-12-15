@@ -4,6 +4,7 @@ from dataclasses import replace
 from unittest.mock import AsyncMock
 
 import pytest
+from test_cobalt_tunnel import local_api  # shared pytest fixture
 
 from app.completion import load_completed_files
 from app.db import EngineSetting, Job, initialize_database, make_engine, make_session_factory
@@ -261,5 +262,34 @@ def test_scoped_cookies_only_use_exclusive_worker_lease(settings, monkeypatch, s
             delivered.assert_not_awaited()
             assert result["status"] == "failed"
         assert "fixture=dummy" not in result["log_text"]
+    finally:
+        db.dispose()
+
+
+def test_worker_fallback_with_real_http_tunnel(settings, monkeypatch, local_api):
+    """Join worker orchestration to the actual adapter over loopback HTTP.
+
+    The provider and primary engine are fixtures; no public network is used.
+    """
+    from app.adapters.cobalt_tunnel import run_cobalt_tunnel
+    api = local_api
+    db, sessions, worker, job_id = prepare(settings)
+    try:
+        acquire, release, _, delivered = doubles(monkeypatch, worker)
+        monkeypatch.setattr("app.worker.run_cobalt_tunnel", run_cobalt_tunnel)
+        worker.settings = replace(worker.settings, cobalt_api_url=api.base)
+        asyncio.run(worker._execute(job_id))
+        result = get_job(sessions, job_id)
+        assert result["status"] == "completed", result["error"]
+        assert result["output_engine"] == "cobalt"
+        files = load_completed_files(settings.data_dir / "jobs" / job_id)
+        assert len(files) == 1
+        assert files[0].read_bytes() == b"synthetic fixture bytes"
+        assert api.requests == [("POST", "/"), ("GET", "/tunnel?id=synthetic-secret")]
+        assert api.authorization == ["Api-Key 00000000-0000-4000-8000-000000000001", None]
+        acquire.assert_awaited_once_with("cobalt", job_id)
+        release.assert_awaited_once_with("cobalt", job_id)
+        delivered.assert_awaited_once()
+        assert "synthetic-secret" not in result["log_text"]
     finally:
         db.dispose()
