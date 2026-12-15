@@ -56,6 +56,10 @@ def local_api():
                 reply = {"status": "tunnel", "filename": "media.mp4",
                          "url": self.server.base + "/tunnel?id=synthetic-secret"}
             data = json.dumps(reply).encode()
+            if self.server.stall_headers == "POST":
+                self.server.stalled.set()
+                self.server.unstall.wait(5)
+                return
             self.send_response(200)
             self.send_header("Content-Type", "application/json")
             self.send_header("Content-Length", str(len(data)))
@@ -66,6 +70,10 @@ def local_api():
             self.server.requests.append(("GET", self.path))
             self.server.authorization.append(self.headers.get("Authorization"))
             code, mime = self.server.item_responses.get(self.path, (self.server.code, self.server.mime))
+            if self.server.stall_headers == self.path:
+                self.server.stalled.set()
+                self.server.unstall.wait(5)
+                return
             self.send_response(code)
             if code == 302:
                 self.send_header("Location", self.server.base + "/private")
@@ -88,6 +96,7 @@ def local_api():
     server.mime = "video/mp4"
     server.item_responses = {}
     server.stall_path = None
+    server.stall_headers = None
     server.stalled = Event()
     server.unstall = Event()
     server.length = len(b"synthetic fixture bytes")
@@ -348,5 +357,36 @@ def test_cancel_during_stalled_media_read_rolls_back(local_api, tmp_path, carous
         assert local_api.stalled.is_set()
         assert not list(tmp_path.iterdir())
         assert local_api.requests[-1] == ("GET", local_api.stall_path)
+    finally:
+        local_api.unstall.set()
+
+
+@pytest.mark.parametrize("phase", ["resolution", "media", "carousel"])
+def test_cancel_before_response_headers(local_api, tmp_path, phase):
+    if phase == "carousel":
+        set_carousel(local_api)
+        local_api.stall_headers = "/tunnel?id=video"
+    elif phase == "media":
+        local_api.stall_headers = "/tunnel?id=synthetic-secret"
+    else:
+        local_api.stall_headers = "POST"
+
+    async def cancel():
+        return local_api.stalled.is_set()
+
+    async def exercise():
+        with pytest.raises(asyncio.CancelledError):
+            async with asyncio.timeout(3):
+                await run_cobalt_tunnel(
+                    url=INSTAGRAM_POST if phase == "carousel" else "https://www.youtube.com/watch?v=dQw4w9WgXcQ",
+                    base_url=local_api.base, workdir=tmp_path, on_progress=noop,
+                    on_log=noop, is_cancelled=cancel,
+                )
+
+    try:
+        asyncio.run(exercise())
+        assert local_api.stalled.is_set()
+        assert len(local_api.requests) == {"resolution": 1, "media": 2, "carousel": 3}[phase]
+        assert not list(tmp_path.iterdir())
     finally:
         local_api.unstall.set()
