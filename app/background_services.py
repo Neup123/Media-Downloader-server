@@ -892,7 +892,13 @@ class BackgroundServices:
                     and time.monotonic() >= service.retry_after):
                 async with service.lock:
                     try:
-                        if name != "cobalt" or service.cobalt_private is None:
+                        # Mode or leases may have changed while waiting for the lock.
+                        mode = self.mode(name)
+                        if (not self.closed and mode != ServiceMode.OFF
+                                and (mode == ServiceMode.ALWAYS or service.users)
+                                and (not service.process or service.process.returncode is not None)
+                                and time.monotonic() >= service.retry_after
+                                and (name != "cobalt" or service.cobalt_private is None)):
                             await self._start(name)
                     except RuntimeError:
                         pass  # Specific error already retained in live state/logs.
