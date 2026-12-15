@@ -27,12 +27,12 @@ services:
     image: downloader-server:qa-c8fffa1
     init: true
     restart: unless-stopped
+    command: ["sh", "-ec", "export APP_API_TOKEN=$(python -c 'import secrets; print(secrets.token_urlsafe(48))'); exec uvicorn app.main:app --host 0.0.0.0 --port 8080 --no-proxy-headers"]
     network_mode: service:egress-guard
     depends_on:
       egress-guard:
         condition: service_healthy
     environment:
-      APP_API_TOKEN: ${APP_API_TOKEN:?Set APP_API_TOKEN in .env before starting}
       APP_ENCRYPTION_KEY: ${APP_ENCRYPTION_KEY:-}
       DATA_DIR: /data
       OUTPUT_DIR: /data/downloads
