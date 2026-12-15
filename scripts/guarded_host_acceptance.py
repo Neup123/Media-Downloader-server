@@ -10,6 +10,7 @@ from __future__ import annotations
 
 import argparse
 import json
+import re
 import subprocess
 import sys
 from pathlib import Path
@@ -21,12 +22,70 @@ class AcceptanceError(RuntimeError):
 
 def reject_packets(table: str, cidr: str) -> int:
     """Extract the actual IPv4 REJECT rule packet counter from iptables -nvxL."""
+    matches = []
     for line in table.splitlines():
         columns = line.split()
-        # pkts bytes target prot opt in out source destination ...
-        if len(columns) >= 9 and columns[2] == "REJECT" and columns[8] == cidr:
-            return int(columns[0])
-    raise AcceptanceError("Missing REJECT counter for required destination policy")
+        # Only the unrestricted destination rule is evidence for this policy.
+        # A protocol-, interface- or source-specific rule is not equivalent.
+        if len(columns) >= 9 and columns[2:9] == [
+            "REJECT", "all", "--", "*", "*", "0.0.0.0/0", cidr,
+        ] and columns[9:] in ([], ["reject-with", "icmp-port-unreachable"]):
+            if not columns[0].isascii() or not columns[0].isdecimal():
+                raise AcceptanceError("Malformed IPv4 REJECT packet counter")
+            matches.append(int(columns[0]))
+    if len(matches) != 1:
+        raise AcceptanceError("Missing or ambiguous REJECT counter for required destination policy")
+    return matches[0]
+
+
+def ipv6_reject_packets(table: str, destination: str, *, inverted: bool = False) -> int:
+    """Read the exact rule's packet count from ip6tables-save -c output."""
+    matches = []
+    for line in table.splitlines():
+        columns = line.split()
+        rule = ["-A", "DOWNLOADER_EGRESS"] + (["!"] if inverted else []) + [
+            "-d", destination, "-j", "REJECT",
+        ]
+        # iptables-save may append the default reject type.
+        tail = columns[1:]
+        if tail[:len(rule)] == rule and (
+            len(tail) == len(rule) or
+            tail[len(rule):] == ["--reject-with", "icmp6-port-unreachable"]
+        ):
+            counter = columns[0]
+            match = re.fullmatch(r"\[([0-9]+):([0-9]+)\]", counter)
+            if not match:
+                raise AcceptanceError("Malformed IPv6 REJECT packet counter")
+            matches.append(int(match.group(1)))
+    if len(matches) != 1:
+        raise AcceptanceError("Missing or ambiguous IPv6 REJECT counter")
+    return matches[0]
+
+
+def verify_ipv6(compose: list[str]) -> dict[str, str]:
+    """Distinguish observed firewall rejection from unproven socket failure."""
+    command = ["exec", "-T", "egress-guard", "ip6tables-save", "-c", "-t", "filter"]
+    results = {}
+    for address, destination, inverted in (
+        ("::1", "2000::/3", True),
+        ("fc00::1", "2000::/3", True),
+        ("fe80::1", "2000::/3", True),
+        ("2001:db8::1", "2001:db8::/32", False),
+    ):
+        before = ipv6_reject_packets(require_ok(compose, command, "IPv6 counters"),
+                                     destination, inverted=inverted)
+        denied = run_on_host(compose, [
+            "exec", "-T", "downloader-server", "curl",
+            "--noproxy", "*", "--silent", "--output", "/dev/null",
+            "--connect-timeout", "2", "--max-time", "4", f"http://[{address + '%25lo' if address.startswith('fe80:') else address}]/",
+        ])
+        if denied.returncode == 0:
+            raise AcceptanceError("Forbidden IPv6 address was reachable")
+        after = ipv6_reject_packets(require_ok(compose, command, "IPv6 counters"),
+                                    destination, inverted=inverted)
+        results[address] = ("blocked_by_ipv6_reject_counter" if after > before
+                            else "connection_failed_without_counter_evidence")
+    return results
 
 
 def run_on_host(compose: list[str], args: list[str]) -> subprocess.CompletedProcess[str]:
@@ -112,6 +171,16 @@ def verify(compose: list[str]) -> dict[str, object]:
         if reject_packets(private_after, cidr) <= count:
             raise AcceptanceError("Private IPv4 probe did not hit the kernel REJECT policy")
 
+    # Benchmark and carrier-grade NAT space must also hit the kernel rules.
+    extra_targets = {"198.18.0.0/15": "198.18.0.1", "100.64.0.0/10": "100.64.0.1"}
+    extra_before = {cidr: reject_packets(private_after, cidr) for cidr in extra_targets}
+    for target in extra_targets.values():
+        reject_probe(compose, target)
+    extra_after = require_ok(compose, table_command, "Special-use IPv4 rule counters")
+    for cidr, count in extra_before.items():
+        if reject_packets(extra_after, cidr) <= count:
+            raise AcceptanceError("Special-use IPv4 probe did not hit the kernel REJECT policy")
+
     # Actual API 307 redirect, then follow it from the downloader namespace.
     target = "169.254.169.254"
     location = require_ok(compose, [
@@ -123,21 +192,13 @@ def verify(compose: list[str]) -> dict[str, object]:
     ], "Controlled local redirect")
     if location != f"http://{target}/healthz":
         raise AcceptanceError("Controlled redirect was not emitted as expected")
-    redirect_before = reject_packets(private_after, "169.254.0.0/16")
+    redirect_before = reject_packets(extra_after, "169.254.0.0/16")
     reject_probe(compose, target, redirect=True)
     redirected = require_ok(compose, table_command, "IPv4 rule counters")
     if reject_packets(redirected, "169.254.0.0/16") <= redirect_before:
         raise AcceptanceError("Redirect did not reach the kernel REJECT policy")
 
-    for target6 in ("[::1]", "[fc00::1]", "[fe80::1]", "[2001:db8::1]"):
-        denied = run_on_host(compose, [
-            "exec", "-T", "downloader-server", "curl",
-            "--noproxy", "*", "--silent", "--output", "/dev/null",
-            "--connect-timeout", "2", "--max-time", "4",
-            f"http://{target6}/",
-        ])
-        if denied.returncode == 0:
-            raise AcceptanceError("Forbidden IPv6 address was reachable")
+    ipv6_results = verify_ipv6(compose)
 
     return {
         "guarded_namespace_health": "passed",
@@ -145,10 +206,14 @@ def verify(compose: list[str]) -> dict[str, object]:
         "private_dns_override": "blocked_by_ipv4_reject_counter",
         "rfc1918_10_and_192_ranges": "blocked_by_ipv4_reject_counters",
         "rfc1918_172_range": "blocked_by_ipv4_reject_counter",
+        "benchmark_and_shared_ipv4": "blocked_by_ipv4_reject_counters",
         "metadata_destination": "blocked_by_ipv4_reject_counter",
         "loopback_destination": "blocked_by_ipv4_reject_counter",
         "actual_http_redirect": "blocked_by_ipv4_reject_counter",
-        "ipv6_reserved_probe": "denied_or_no_route",
+        "ipv6_reserved_probe": ("blocked_by_ipv6_reject_counters" if all(
+            result == "blocked_by_ipv6_reject_counter" for result in ipv6_results.values()
+        ) else "incomplete_kernel_counter_evidence"),
+        "ipv6_probe_details": ipv6_results,
         "production_approved": False,
         "note": "This verifies the current host kernel policy, not end-to-end WebDAV, every public engine, or remote Nextcloud.",
     }
