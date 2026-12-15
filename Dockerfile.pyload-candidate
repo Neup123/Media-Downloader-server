@@ -9,7 +9,7 @@ RUN python /tmp/fetch_pyload_candidate.py /pyload-source \
     && /opt/pyload/bin/pip check \
     && /opt/pyload/bin/pyload --version
 
-FROM python:3.13-slim-trixie
+FROM python:3.13-slim-trixie AS pyload-runtime
 RUN apt-get update && apt-get install --yes --no-install-recommends libcurl4t64 ca-certificates libstdc++6 iproute2 util-linux \
     && rm -rf /var/lib/apt/lists/* \
     && groupadd --system --gid 10001 downloader \
@@ -28,3 +28,15 @@ COPY scripts/fixtures/FixtureManualDownload.py ./scripts/fixtures/
 ENV PYTHONPATH=/app DATA_DIR=/data
 USER downloader
 CMD ["python", "-u", "scripts/smoke_pyload_candidate.py"]
+
+# Test-only combined image; built from the existing local cobalt candidate.
+FROM downloader-cobalt-native:test AS cobalt-native
+FROM pyload-runtime AS dual-native
+USER root
+RUN apt-get update && apt-get install --yes --no-install-recommends ffmpeg \
+    && rm -rf /var/lib/apt/lists/*
+COPY --from=cobalt-native /usr/local/bin/node /usr/local/bin/node
+COPY --from=cobalt-native /opt/cobalt /opt/cobalt
+USER downloader
+# Preserve the existing default isolated candidate build.
+FROM pyload-runtime AS pyload-candidate

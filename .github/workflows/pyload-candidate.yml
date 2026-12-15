@@ -2,6 +2,8 @@ name: pyLoad prerelease candidate
 on:
   pull_request:
     paths:
+      - Dockerfile
+      - scripts/patch_cobalt_tunnel.py
       - Dockerfile.pyload-candidate
       - scripts/fetch_pyload_candidate.py
       - scripts/prepare_disposable_pyload_profile.py
@@ -104,3 +106,17 @@ jobs:
             -ec 'test "$(ls /sys/class/net)" = lo; ip address add 192.0.0.9/32 dev lo; \
             test -z "$(ip route show default)"; exec setpriv --reuid=10001 --regid=10001 --clear-groups \
             --bounding-set=-all --no-new-privs env HOME=/data USER=downloader LOGNAME=downloader python -u scripts/smoke_pyload_candidate.py'
+
+  dual-native-lifecycle:
+    runs-on: ubuntu-latest
+    timeout-minutes: 35
+    steps:
+      - uses: actions/checkout@v4
+      - name: Build existing native cobalt candidate locally
+        run: docker build --target cobalt-runtime --tag downloader-cobalt-native:test .
+      - name: Build combined disposable candidate
+        run: docker build --file Dockerfile.pyload-candidate --target dual-native --tag downloader-dual-native:test .
+      - name: Verify independent native admin control without network
+        run: |
+          docker run --rm --network none --cap-drop ALL --security-opt no-new-privileges:true \
+            -e NATIVE_DUAL_SERVICE_SMOKE=1 downloader-dual-native:test
