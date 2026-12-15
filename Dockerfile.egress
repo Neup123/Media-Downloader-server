@@ -4,3 +4,6 @@ RUN apk add --no-cache iptables
 COPY scripts/egress_guard.sh /usr/local/bin/egress-guard
 RUN chmod 0555 /usr/local/bin/egress-guard
 ENTRYPOINT ["/usr/local/bin/egress-guard"]
+
+COPY scripts/qa_egress_counter.sh /usr/local/bin/qa-egress-counter
+RUN chmod 0555 /usr/local/bin/qa-egress-counter
