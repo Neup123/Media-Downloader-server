@@ -1,0 +1,59 @@
+name: Issue 20 isolated dispatch proof
+on:
+  pull_request:
+    types: [opened]
+    branches: [main]
+permissions:
+  contents: read
+  actions: write
+  pull-requests: read
+  checks: read
+jobs:
+  dispatch-proof:
+    if: github.repository == 'Neup123/Media-Downloader-server' && github.event.pull_request.head.repo.full_name == github.repository && github.head_ref == 'automatic/engine-update-proof-20-20261215'
+    runs-on: ubuntu-latest
+    timeout-minutes: 55
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event.pull_request.head.sha }}
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.13'
+      - run: python -m pip install PyYAML==6.0.2
+      - name: Exercise actual production dispatch step without publication
+        env:
+          GH_TOKEN: ${{ github.token }}
+          CANDIDATE_BRANCH: ${{ github.head_ref }}
+          CANDIDATE_SHA: ${{ github.event.pull_request.head.sha }}
+        run: |
+          set -euo pipefail
+          python - <<'PY'
+          import yaml
+          from pathlib import Path
+          config = yaml.safe_load(Path(".github/workflows/pinned-engine-updates.yml").read_text())
+          steps = config["jobs"]["candidate-gate"]["steps"]
+          step = next(s for s in steps if s.get("name") == "Dispatch and await independent required candidate CI")
+          Path("/tmp/issue20-dispatch.sh").write_text(step["run"])
+          PY
+          # A fixed isolated branch stands in for the unique run-created candidate.
+          # Override only the script's naming input, not GitHub's actual run identity.
+          env GITHUB_RUN_ID=proof-20-20261215 bash /tmp/issue20-dispatch.sh
+      - name: Prove dispatched check visibility in PR
+        env:
+          GH_TOKEN: ${{ github.token }}
+          PR: ${{ github.event.pull_request.number }}
+        run: |
+          set -euo pipefail
+          gh pr checks "$PR" --repo "$GITHUB_REPOSITORY" --json name,workflow,state,event,link > /tmp/issue20-checks.json || true
+          python - <<'PY'
+          import json
+          from pathlib import Path
+          from scripts.required_pr_checks import verify_checks
+          rows = json.loads(Path("/tmp/issue20-checks.json").read_text())
+          dispatched = [r for r in rows if r.get("event") == "workflow_dispatch"]
+          verify_checks(dispatched)
+          print(json.dumps(dispatched, indent=2))
+          print("DISPATCHED_REQUIRED_PR_CHECKS_VISIBLE=PASS")
+          PY
