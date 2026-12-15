@@ -86,7 +86,9 @@ def main():
                      sort_keys=True), flush=True)
     # This is an inventory acceptance, not proof of working provider routes.
     # A missing plugin stays explicitly unverified rather than silently promoted.
-    assert any(row["packaged"] for row in report), "No representative downloader plugins found"
+    required = set(HOSTERS) - {"UploadedTo"}
+    missing = required - {row["plugin"] for row in report if row["packaged"]}
+    assert not missing, f"Required pinned candidate plugins missing: {sorted(missing)}"
     print("PINNED_PYLOAD_HOSTER_INVENTORY=PASS", flush=True)
 
 
