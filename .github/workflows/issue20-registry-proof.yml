@@ -1,0 +1,176 @@
+name: Issue 20 isolated registry and prerelease proof
+on:
+  pull_request:
+    types: [opened]
+    branches: [main]
+permissions:
+  contents: write
+  packages: write
+  actions: read
+  pull-requests: read
+  checks: read
+jobs:
+  registry-proof:
+    if: github.repository == 'Neup123/Media-Downloader-server' && github.event.pull_request.head.repo.full_name == github.repository && github.head_ref == 'proof/20-registry-release-20261215'
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    env:
+      GH_TOKEN: ${{ github.token }}
+      CANDIDATE_SHA: ${{ github.event.pull_request.head.sha }}
+      PR: ${{ github.event.pull_request.number }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event.pull_request.head.sha }}
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.13"
+      - name: Install pinned dependencies and test requirements
+        env:
+          DATA_DIR: ${{ runner.temp }}/downloader-candidate-tests
+        shell: bash
+        run: |
+          set -euo pipefail
+          {
+          python -m pip install -r requirements.txt pytest
+          python -m compileall -q app tests
+          python -m pytest -q 2>&1 | tee engine-update-tests.log
+
+          } 2>&1 | tee engine-update-install-gate.log
+      - name: Compile the production image with candidate engine versions
+        shell: bash
+        run: |
+          set -euo pipefail
+          docker build --tag downloader-server:engine-candidate . 2>&1 | tee engine-update-docker.log
+          candidate_id=$(docker image inspect --format '{{.Id}}' downloader-server:engine-candidate)
+          [[ "$candidate_id" =~ ^sha256:[0-9a-f]{64}$ ]]
+          echo "ACCEPTED_CANDIDATE_IMAGE_ID=$candidate_id" >> "$GITHUB_ENV"
+
+      - name: Create a deterministic legal media fixture from the candidate image
+        shell: bash
+        run: |
+          set -euo pipefail
+          {
+          # The previous step builds exactly the candidate downloader image.
+          # Generate and inspect the fixture with its bundled FFmpeg instead
+          # of a separate, potentially stalled Ubuntu apt installation.
+          mkdir -p fixture
+          docker run --rm --user 0 --volume "$PWD/fixture:/fixtures" \
+            --entrypoint ffmpeg downloader-server:engine-candidate \
+            -hide_banner -loglevel error \
+            -f lavfi -i "color=c=blue:s=320x240:r=24:d=2" \
+            -f lavfi -i "sine=frequency=1000:duration=2" \
+            -c:v libx264 -pix_fmt yuv420p -c:a aac -shortest \
+            -movflags +faststart /fixtures/sample.mp4
+          docker run --rm --volume "$PWD/fixture:/fixtures:ro" \
+            --entrypoint ffprobe downloader-server:engine-candidate \
+            -v error -show_entries format=duration,size \
+            -of default=noprint_wrappers=1 /fixtures/sample.mp4
+          sha256sum fixture/sample.mp4
+
+          } 2>&1 | tee engine-update-fixture-gate.log
+      - name: Create ephemeral credentials (never committed)
+        shell: bash
+        run: |
+          set -euo pipefail
+          # Capture failures without logging generated credentials.
+          python - <<'PY' 2>engine-update-credentials-gate.log
+          import os, secrets
+          from cryptography.fernet import Fernet
+          values = {
+              "APP_API_TOKEN": secrets.token_urlsafe(48),
+              "APP_ENCRYPTION_KEY": Fernet.generate_key().decode(),
+              "NEXTCLOUD_ADMIN_PASSWORD": "nc-" + secrets.token_urlsafe(24),
+          }
+          with open(".env.e2e", "w", encoding="utf-8") as stream:
+              for key, value in values.items():
+                  print(f"::add-mask::{value}")
+                  stream.write(f"{key}={value}\n")
+          with open(os.environ["GITHUB_ENV"], "a", encoding="utf-8") as stream:
+              for key in ("APP_API_TOKEN", "NEXTCLOUD_ADMIN_PASSWORD"):
+                  stream.write(f"{key}={values[key]}\n")
+          PY
+
+      - name: Launch disposable Nextcloud and candidate downloader
+        shell: bash
+        run: |
+          set -euo pipefail
+          bash scripts/start_accepted_engine_compose.sh downloader-server:engine-candidate "$ACCEPTED_CANDIDATE_IMAGE_ID" 2>&1 | tee engine-update-compose.log
+
+      - name: Verify real downloads and delivered SHA-256 hashes in Nextcloud
+        shell: bash
+        env:
+          DOWNLOADER_API_URL: http://127.0.0.1:8080/api/v1
+          NEXTCLOUD_HTTP_URL: http://127.0.0.1:8081
+          SOURCE_URL: http://media-source:9000/sample.mp4
+          WEBDAV_BASE_URL: http://nextcloud/remote.php/dav/files/admin
+          MEDIA_FIXTURE: fixture/sample.mp4
+        run: |
+          set -euo pipefail
+          python tests/e2e_live_webdav.py 2>&1 | tee engine-update-webdav.log
+
+      - name: Await all four normal PR checks on the immutable proof head
+        run: |
+          set -euo pipefail
+          deadline=$((SECONDS + 1800))
+          while :; do
+            test "$(gh pr view "$PR" --json headRefOid --jq .headRefOid)" = "$CANDIDATE_SHA"
+            gh pr checks "$PR" --json name,workflow,state > candidate-pr-checks.json || true
+            if python -m scripts.required_pr_checks candidate-pr-checks.json; then break; fi
+            test "$SECONDS" -lt "$deadline"
+            sleep 15
+          done
+      - name: Publish only a uniquely named nonstable proof image and prerelease
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = "$CANDIDATE_SHA"
+          test "$(gh pr view "$PR" --json headRefOid --jq .headRefOid)" = "$CANDIDATE_SHA"
+          git diff --exit-code HEAD --
+          IMAGE=ghcr.io/neup123/media-downloader-server
+          proof="issue20-proof-$GITHUB_RUN_ID"
+          tag="v0.0.0-$proof"
+          ref="$IMAGE:$proof"
+          printf '%s' "$GH_TOKEN" | docker login ghcr.io -u "$GITHUB_ACTOR" --password-stdin
+          if registry_error=$(docker manifest inspect "$ref" 2>&1 >/dev/null); then
+            echo "Proof tag already exists; refusing overwrite"
+            exit 1
+          fi
+          case "$registry_error" in
+            "no such manifest: $ref"|"manifest unknown"|"manifest unknown: manifest unknown") ;;
+            *) echo "Cannot establish tag absence"; exit 1 ;;
+          esac
+          if gh release view "$tag" >/dev/null 2>&1; then exit 1; fi
+          bash scripts/label_accepted_engine_image.sh downloader-server:engine-candidate "$ACCEPTED_CANDIDATE_IMAGE_ID" "$ref" "$CANDIDATE_SHA" 0.0.0
+          release_id=$(docker image inspect --format '{{.Id}}' "$ref")
+          docker push "$ref"
+          docker image rm "$ref"
+          docker pull "$ref"
+          test "$(docker image inspect --format '{{.Id}}' "$ref")" = "$release_id"
+          test "$(docker image inspect --format '{{index .Config.Labels "org.opencontainers.image.revision"}}' "$ref")" = "$CANDIDATE_SHA"
+          digest_ref=$(docker image inspect --format '{{json .RepoDigests}}' "$ref" | python -c 'import json,sys,re; a=[v for v in json.load(sys.stdin) if re.fullmatch(r"ghcr.io/neup123/media-downloader-server@sha256:[0-9a-f]{64}",v)]; assert len(a)==1; print(a[0])')
+          docker pull "$digest_ref"
+          test "$(docker image inspect --format '{{.Id}}' "$digest_ref")" = "$release_id"
+          test "$(docker image inspect --format '{{index .Config.Labels "org.opencontainers.image.revision"}}' "$digest_ref")" = "$CANDIDATE_SHA"
+          test "$(gh pr view "$PR" --json headRefOid --jq .headRefOid)" = "$CANDIDATE_SHA"
+          printf 'Non-production issue #20 proof, current pins only. No automatic promotion or stable version.\nSource: %s\nImage: %s\nDigest: %s\nAccepted image: %s\nPublished image: %s\n' "$CANDIDATE_SHA" "$ref" "$digest_ref" "$ACCEPTED_CANDIDATE_IMAGE_ID" "$release_id" > proof-release.md
+          gh release create "$tag" --target "$CANDIDATE_SHA" --prerelease --latest=false --title "Issue 20 isolated publishing proof" --notes-file proof-release.md
+          gh release view "$tag" --json isPrerelease,isDraft,tagName,url --jq 'select(.isPrerelease and (.isDraft|not))' > proof-release.json
+          test -s proof-release.json
+          test "$(gh api "repos/$GITHUB_REPOSITORY/git/ref/tags/$tag" --jq .object.sha)" = "$CANDIDATE_SHA"
+          cat proof-release.md proof-release.json
+          echo ISSUE20_ISOLATED_REGISTRY_RELEASE=PASS
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: isolated-publish-proof
+          path: |
+            proof-release.md
+            proof-release.json
+            candidate-pr-checks.json
+          if-no-files-found: warn
+      - name: Cleanup disposable acceptance
+        if: always()
+        run: |
+          docker compose --env-file .env.e2e -f compose.yaml -f compose.integration.yaml down --volumes --remove-orphans || true
+          rm -f .env.e2e
