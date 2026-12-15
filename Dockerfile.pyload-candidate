@@ -9,8 +9,14 @@ RUN python /tmp/fetch_pyload_candidate.py /pyload-source \
     && /opt/pyload/bin/pip check \
     && /opt/pyload/bin/pyload --version
 
+# Reuse the qualified OCR wheel hash/lock generator; no model is fetched at runtime.
+COPY scripts/lock_ddddocr_candidate.py /tmp/lock_ddddocr_candidate.py
+RUN cd /tmp \
+    && python -m pip download --only-binary=:all: --dest /ocr-wheels "ddddocr==$(python -c 'from lock_ddddocr_candidate import ROOT_VERSION; print(ROOT_VERSION)')" \
+    && python lock_ddddocr_candidate.py /ocr-wheels > /ocr-wheels/requirements.resolved.txt
+
 FROM python:3.13-slim-trixie AS pyload-runtime
-RUN apt-get update && apt-get install --yes --no-install-recommends libcurl4t64 ca-certificates libstdc++6 iproute2 util-linux \
+RUN apt-get update && apt-get install --yes --no-install-recommends libcurl4t64 ca-certificates libgomp1 libstdc++6 iproute2 util-linux \
     && rm -rf /var/lib/apt/lists/* \
     && groupadd --system --gid 10001 downloader \
     && useradd --system --uid 10001 --gid downloader --home-dir /data --shell /usr/sbin/nologin downloader \
@@ -20,9 +26,12 @@ COPY --from=pyload-build /pyload-source /opt/pyload-source
 WORKDIR /app
 COPY requirements.txt .
 RUN python -m pip install --no-cache-dir -r requirements.txt
+RUN --mount=type=bind,from=pyload-build,source=/ocr-wheels,target=/ocr-wheels,readonly \
+    python -m pip install --no-cache-dir --no-index --find-links=/ocr-wheels --require-hashes -r /ocr-wheels/requirements.resolved.txt \
+    && python -m pip check
 COPY app ./app
 COPY VERSION openapi.yaml ./
-COPY scripts/prepare_disposable_pyload_profile.py scripts/smoke_pyload_candidate.py scripts/native_service_control.py ./scripts/
+COPY scripts/prepare_disposable_pyload_profile.py scripts/smoke_pyload_candidate.py scripts/native_service_control.py scripts/synthetic_ocr_fixture.py ./scripts/
 COPY scripts/pyload_captcha_owner_hook.py scripts/pyload_candidate_manual_api.py scripts/run_pyload_candidate.py ./scripts/
 COPY scripts/fixtures/FixtureManualDownload.py ./scripts/fixtures/
 ENV PYTHONPATH=/app DATA_DIR=/data

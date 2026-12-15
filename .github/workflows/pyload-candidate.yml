@@ -5,9 +5,14 @@ on:
       - Dockerfile
       - scripts/patch_cobalt_tunnel.py
       - Dockerfile.pyload-candidate
+      - scripts/lock_ddddocr_candidate.py
+      - app/local_text_ocr.py
+      - tests/test_local_text_ocr.py
+      - tests/test_background_services.py
       - scripts/fetch_pyload_candidate.py
       - scripts/prepare_disposable_pyload_profile.py
       - scripts/smoke_pyload_candidate.py
+      - scripts/synthetic_ocr_fixture.py
       - scripts/fixtures/FixtureManualDownload.py
       - scripts/native_service_control.py
       - scripts/check_pyload_captcha_contract.py
@@ -36,7 +41,7 @@ permissions:
 jobs:
   isolated-runtime:
     runs-on: ubuntu-latest
-    timeout-minutes: 20
+    timeout-minutes: 30
     steps:
       - uses: actions/checkout@v4
       - name: Build exact isolated prerelease candidate
@@ -99,13 +104,17 @@ jobs:
             sleep 3
           done
           test "$ready" = 1
-          docker run --rm --network "container:$name" --user root --cap-add NET_ADMIN \
-            --entrypoint sh -e PYLOAD_ISOLATED_PACKAGE_SMOKE=1 \
-            -e PYLOAD_ISOLATED_WEBDAV_SMOKE=1 -e NEXTCLOUD_ADMIN_PASSWORD \
-            downloader-pyload-candidate:test \
-            -ec 'test "$(ls /sys/class/net)" = lo; ip address add 192.0.0.9/32 dev lo; \
-            test -z "$(ip route show default)"; exec setpriv --reuid=10001 --regid=10001 --clear-groups \
-            --bounding-set=-all --no-new-privs env HOME=/data USER=downloader LOGNAME=downloader python -u scripts/smoke_pyload_candidate.py'
+          # Preserve the unsupported tiny-image human fallback, and separately
+          # test confident generated benign text using the actual local model.
+          for auto_ocr in 0 1; do
+            docker run --rm --network "container:$name" --user root --cap-add NET_ADMIN \
+              --entrypoint sh -e PYLOAD_ISOLATED_PACKAGE_SMOKE=1 \
+              -e PYLOAD_ISOLATED_WEBDAV_SMOKE=1 -e NEXTCLOUD_ADMIN_PASSWORD \
+              -e PYLOAD_ISOLATED_OCR_SMOKE="$auto_ocr" downloader-pyload-candidate:test \
+              -ec 'test "$(ls /sys/class/net)" = lo; ip address replace 192.0.0.9/32 dev lo; \
+              test -z "$(ip route show default)"; exec setpriv --reuid=10001 --regid=10001 --clear-groups \
+              --bounding-set=-all --no-new-privs env HOME=/data USER=downloader LOGNAME=downloader python -u scripts/smoke_pyload_candidate.py'
+          done
 
   dual-native-lifecycle:
     runs-on: ubuntu-latest

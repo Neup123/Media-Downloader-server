@@ -16,5 +16,7 @@ RUN apt-get update && apt-get install -y --no-install-recommends libgomp1 libstd
 COPY --from=wheels /opt/ocr /opt/ocr
 COPY --from=wheels /candidate/requirements.resolved.txt /candidate/requirements.resolved.txt
 COPY scripts/smoke_ddddocr_candidate.py /candidate/smoke.py
+COPY app/local_text_ocr.py /candidate/local_text_ocr.py
+COPY scripts/synthetic_ocr_fixture.py /candidate/synthetic_ocr_fixture.py
 USER downloader
 CMD ["/opt/ocr/bin/python", "-B", "/candidate/smoke.py"]

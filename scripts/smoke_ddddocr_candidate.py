@@ -41,3 +41,18 @@ print(json.dumps({
 if not isinstance(result, str) or result != EXPECTED_TEXT:
     raise SystemExit("Offline OCR did not reproduce the known synthetic text")
 print("DDDDOCR_OFFLINE_MODEL_INFERENCE=PASS", flush=True)
+del model
+
+# Exercise the exact worker confidence gate, still in a network-none process.
+# These are benign generated strings, not external challenge images.
+from local_text_ocr import recognize_local_text
+from synthetic_ocr_fixture import synthetic_samples
+accepted = []
+for known, encoded in synthetic_samples():
+    answer = recognize_local_text(encoded, "image/png")
+    assert answer is None or answer == known, "Confidence gate accepted an incorrect synthetic text"
+    if answer is not None:
+        accepted.append(known)
+assert accepted, "No benign synthetic sample passed the conservative confidence gate"
+assert recognize_local_text("invalid", "image/png") is None
+print("DDDDOCR_LOCAL_CONFIDENCE_GATE=PASS", len(accepted), flush=True)
