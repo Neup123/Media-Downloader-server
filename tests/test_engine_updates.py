@@ -82,7 +82,8 @@ def test_update_workflow_is_gated_and_has_blocked_issue_path():
     workflow = yaml.safe_load((root / ".github/workflows/pinned-engine-updates.yml").read_text())
     assert workflow["concurrency"]["cancel-in-progress"] is False
     assert workflow["permissions"] == {
-        "contents": "write", "packages": "write", "pull-requests": "write", "issues": "write"
+        "contents": "write", "packages": "write", "pull-requests": "write", "issues": "write",
+        "actions": "write"
     }
     steps = workflow["jobs"]["candidate-gate"]["steps"]
     descriptions = [step.get("name", "") for step in steps]
@@ -166,3 +167,30 @@ def test_e2e_fixtures_use_exact_production_or_candidate_docker_ffmpeg():
         assert "ffmpeg -hide_banner" not in fixture
         assert "sudo apt-get" not in fixture, workflow_path
 
+
+
+def test_candidate_dispatch_preserves_independent_required_check_gate():
+    from pathlib import Path
+    import yaml
+
+    root = Path(__file__).resolve().parents[1]
+    workflow = yaml.safe_load((root / ".github/workflows/pinned-engine-updates.yml").read_text())
+    steps = workflow["jobs"]["candidate-gate"]["steps"]
+    dispatch = next(step for step in steps if step.get("name") == "Dispatch and await independent required candidate CI")
+    merge = next(step for step in steps if step.get("id") == "promote")
+    assert steps.index(dispatch) < steps.index(merge)
+    assert dispatch["if"] == merge["if"]
+    assert "test.yml live-nextcloud-e2e.yml" in dispatch["run"]
+    assert 'gh workflow run "$workflow" --ref "$CANDIDATE_BRANCH"' in dispatch["run"]
+    assert '--commit "$CANDIDATE_SHA"' in dispatch["run"]
+    assert '--event workflow_dispatch' in dispatch["run"]
+    assert 'test "$SECONDS" -lt "$deadline"' in dispatch["run"]
+    assert "== completed" in dispatch["run"]
+    assert "conclusion" in dispatch["run"] and "= success" in dispatch["run"]
+    assert "Ambiguous candidate CI runs" in dispatch["run"]
+    assert 'gh pr checks "$number"' in merge["run"]
+    assert "python -m scripts.required_pr_checks" in merge["run"]
+    assert "--match-head-commit" in merge["run"]
+    for filename in ("test.yml", "live-nextcloud-e2e.yml"):
+        required = yaml.safe_load((root / ".github/workflows" / filename).read_text())
+        assert "workflow_dispatch" in required[True]  # PyYAML YAML 1.1 parses 'on' as True.

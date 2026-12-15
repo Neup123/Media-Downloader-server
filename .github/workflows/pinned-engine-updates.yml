@@ -22,6 +22,7 @@ permissions:
   packages: write
   pull-requests: write
   issues: write
+  actions: write
 
 # Serialize the entire candidate -> gate -> merge/release transaction.
 concurrency:
@@ -32,7 +33,7 @@ jobs:
   candidate-gate:
     if: github.repository == 'Neup123/Media-Downloader-server'
     runs-on: ubuntu-latest
-    timeout-minutes: 65
+    timeout-minutes: 120
     env:
       GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
       PYTHONUNBUFFERED: "1"
@@ -222,6 +223,7 @@ jobs:
           git push origin HEAD:"$branch"
           sha=$(git rev-parse HEAD)
           echo "head_sha=$sha" >> "$GITHUB_OUTPUT"
+          echo "branch=$branch" >> "$GITHUB_OUTPUT"
           title="Pinned engine updates ($GITHUB_RUN_ID)"
           {
             echo "Candidate versions are recorded in the linked workflow artifact."
@@ -270,6 +272,46 @@ jobs:
       # Until the real-site and red/green acceptance requirements are signed off,
       # leave green candidates as reviewable PRs instead of publishing releases.
       # An absent repository variable fails CLOSED.
+      - name: Dispatch and await independent required candidate CI
+        if: success() && steps.detect.outputs.changed == 'true' && inputs.rehearsal_only != true && (inputs.demonstration == '' || inputs.demonstration == 'none') && vars.DOWNLOADER_AUTOMATED_RELEASES_APPROVED == 'true'
+        shell: bash
+        env:
+          CANDIDATE_BRANCH: ${{ steps.open_pr.outputs.branch }}
+          CANDIDATE_SHA: ${{ steps.open_pr.outputs.head_sha }}
+        run: |
+          set -euo pipefail
+          [[ "$CANDIDATE_BRANCH" == "automatic/engine-update-$GITHUB_RUN_ID" ]]
+          [[ "$CANDIDATE_SHA" =~ ^[0-9a-f]{40}$ ]]
+          test "$(git ls-remote origin "refs/heads/$CANDIDATE_BRANCH" | cut -f1)" = "$CANDIDATE_SHA"
+          # workflow_dispatch is an explicit exception to GITHUB_TOKEN's
+          # recursive workflow suppression. Use the existing required workflows.
+          for workflow in test.yml live-nextcloud-e2e.yml; do
+            gh workflow run "$workflow" --ref "$CANDIDATE_BRANCH" --repo "$GITHUB_REPOSITORY"
+          done
+          deadline=$((SECONDS + 2700))
+          for workflow in test.yml live-nextcloud-e2e.yml; do
+            while :; do
+              runs=$(gh run list --repo "$GITHUB_REPOSITORY" --workflow "$workflow" \
+                --branch "$CANDIDATE_BRANCH" --commit "$CANDIDATE_SHA" \
+                --event workflow_dispatch --limit 10 --json databaseId,headSha,status,conclusion)
+              count=$(jq length <<< "$runs")
+              if [[ "$count" == 1 ]]; then
+                test "$(jq -r '.[0].headSha' <<< "$runs")" = "$CANDIDATE_SHA"
+                if [[ "$(jq -r '.[0].status' <<< "$runs")" == completed ]]; then
+                  test "$(jq -r '.[0].conclusion' <<< "$runs")" = success
+                  echo "Required workflow $workflow passed: $(jq -r '.[0].databaseId' <<< "$runs")"
+                  break
+                fi
+              elif [[ "$count" != 0 ]]; then
+                echo "::error::Ambiguous candidate CI runs"
+                exit 1
+              fi
+              test "$SECONDS" -lt "$deadline"
+              sleep 15
+            done
+          done
+          test "$(git ls-remote origin "refs/heads/$CANDIDATE_BRANCH" | cut -f1)" = "$CANDIDATE_SHA"
+
       - name: Merge green candidate (normal branch protection still applies)
         id: promote
         if: success() && steps.detect.outputs.changed == 'true' && inputs.rehearsal_only != true && (inputs.demonstration == '' || inputs.demonstration == 'none') && vars.DOWNLOADER_AUTOMATED_RELEASES_APPROVED == 'true'

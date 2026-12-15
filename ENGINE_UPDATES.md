@@ -236,7 +236,7 @@ network security require separate approval.
    creation of a candidate PR. A repository-level PR permission denial is
    reported separately from candidate functionality and retains diagnostics.
 6. On a green gate **with a successfully created candidate PR and explicit
-   release approval**, attempts a normal squash merge and patch release. The normal
+   release approval**, attempts a normal squash merge and patch release. Before merge, explicitly dispatches the existing Test and Live Nextcloud WebDAV E2E workflows on the unique candidate branch, waits up to 45 minutes for exact-head success, and still requires all four ordinary PR checks. The normal
    GitHub branch protection, permissions, and merge rules still apply.
 7. On any failed gate, leaves the candidate PR unmerged and opens/updates a
    labelled `engine-update-blocked` issue with versions, workflow link, and
