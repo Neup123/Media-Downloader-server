@@ -836,3 +836,40 @@ def test_reconcile_rechecks_mode_after_waiting_for_service_lock(client, settings
             await manager.close()
 
     asyncio.run(run())
+
+
+def test_reconcile_retries_retained_process_after_off_stop_failure(client, settings, monkeypatch):
+    async def run():
+        manager, ids = setup_service(client, settings)
+        service = manager.services["cobalt"]
+        original = manager._stop
+        attempts = []
+
+        async def fail_once(name, job_id=None):
+            if name == "cobalt":
+                attempts.append(name)
+                if len(attempts) == 1:
+                    service.error = "Service stop failed: fixture"
+                    return
+            await original(name, job_id)
+
+        try:
+            await manager.acquire("cobalt", ids[0])
+            child = service.process
+            monkeypatch.setattr(manager, "_stop", fail_once)
+            await manager.save_mode("cobalt", {"mode": "off"})
+            assert service.process is child
+            assert child.returncode is None
+            await manager.reconcile()
+            assert attempts == ["cobalt", "cobalt"]
+            assert child.returncode is not None
+            assert service.process is None
+            assert not service.users
+            assert not service.logs
+            assert manager.mode("cobalt") == "off"
+            await manager.reconcile()
+            assert len(attempts) == 2
+        finally:
+            await manager.close()
+
+    asyncio.run(run())
