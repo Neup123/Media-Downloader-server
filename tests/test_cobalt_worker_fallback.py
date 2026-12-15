@@ -293,3 +293,37 @@ def test_worker_fallback_with_real_http_tunnel(settings, monkeypatch, local_api)
         assert "synthetic-secret" not in result["log_text"]
     finally:
         db.dispose()
+
+
+@pytest.mark.parametrize("failure", ["redirect", "truncated", "non-media"])
+def test_worker_real_tunnel_failure_retains_original_error(settings, monkeypatch, local_api, failure):
+    """Actual HTTP adapter failure must not publish or misattribute a worker job."""
+    from app.adapters.cobalt_tunnel import run_cobalt_tunnel
+    api = local_api
+    if failure == "redirect":
+        api.code = 302
+    elif failure == "truncated":
+        api.length += 10
+    else:
+        api.mime = "text/html"
+    db, sessions, worker, job_id = prepare(settings)
+    try:
+        acquire, release, _, delivered = doubles(monkeypatch, worker)
+        monkeypatch.setattr("app.worker.run_cobalt_tunnel", run_cobalt_tunnel)
+        worker.settings = replace(worker.settings, cobalt_api_url=api.base)
+        asyncio.run(worker._execute(job_id))
+        result = get_job(sessions, job_id)
+        assert result["status"] == "failed"
+        assert result["output_engine"] is None
+        assert PRIMARY in result["log_text"]
+        assert "synthetic-secret" not in result["log_text"]
+        assert api.requests == [("POST", "/"), ("GET", "/tunnel?id=synthetic-secret")]
+        acquire.assert_awaited_once_with("cobalt", job_id)
+        release.assert_awaited_once_with("cobalt", job_id)
+        delivered.assert_not_awaited()
+        workdir = settings.data_dir / "jobs" / job_id
+        assert not load_completed_files(workdir)
+        assert not (workdir / "media.mp4").exists()
+        assert not (workdir / "media.mp4.part").exists()
+    finally:
+        db.dispose()
