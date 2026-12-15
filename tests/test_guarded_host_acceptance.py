@@ -5,7 +5,7 @@ from unittest.mock import patch
 import pytest
 
 from scripts.guarded_host_acceptance import (
-    AcceptanceError, reject_packets, reject_probe, verify,
+    AcceptanceError, reject_packets, reject_probe, verify, verify_ipv6, ipv6_reject_packets,
 )
 
 TABLE_HEAD = (
@@ -47,9 +47,13 @@ def test_full_probe_requires_kernel_counter_confirmation():
                    table(meta=1, loop=1, private10=1, private172=1, private192=1, benchmark=1, shared=1),
                    table(meta=2, loop=1, private10=1, private172=1, private192=1, benchmark=1, shared=1)])
     seen = []
+    ipv6_counts = iter(range(8))
 
     def fake_run(compose, args):
         seen.append(args)
+        if "ip6tables-save" in args:
+            count = next(ipv6_counts)
+            return subprocess.CompletedProcess(args, 0, table6(count, count))
         if "-L" in args:
             return subprocess.CompletedProcess(args, 0, next(tables))
         if "--write-out" in args:
@@ -65,6 +69,7 @@ def test_full_probe_requires_kernel_counter_confirmation():
     assert report["rfc1918_10_and_192_ranges"] == "blocked_by_ipv4_reject_counters"
     assert report["rfc1918_172_range"] == "blocked_by_ipv4_reject_counter"
     assert report["benchmark_and_shared_ipv4"] == "blocked_by_ipv4_reject_counters"
+    assert report["ipv6_reserved_probe"] == "blocked_by_ipv6_reject_counters"
     assert report["production_approved"] is False
     assert any("probe.invalid:80:172.16.0.1" in args for args in seen)
     assert any("--resolve" in args for args in seen)
@@ -121,3 +126,44 @@ def test_special_use_ipv4_requires_kernel_counter(benchmark, shared):
     with patch("scripts.guarded_host_acceptance.run_on_host", side_effect=fake_run):
         with pytest.raises(AcceptanceError, match="Special-use IPv4 probe did not hit"):
             verify(["docker", "compose"])
+
+
+def table6(non_global=0, documentation=0):
+    return (
+        f"[{documentation}:0] -A DOWNLOADER_EGRESS -d 2001:db8::/32 -j REJECT --reject-with icmp6-port-unreachable\n"
+        f"[{non_global}:0] -A DOWNLOADER_EGRESS ! -d 2000::/3 -j REJECT --reject-with icmp6-port-unreachable\n"
+    )
+
+
+def test_ipv6_counter_requires_exact_inverted_rule():
+    assert ipv6_reject_packets(table6(3, 5), "2000::/3", inverted=True) == 3
+    assert ipv6_reject_packets(table6(3, 5), "2001:db8::/32") == 5
+    with pytest.raises(AcceptanceError):
+        ipv6_reject_packets(table6(), "2000::/3")
+    with pytest.raises(AcceptanceError):
+        ipv6_reject_packets(table6() + table6(), "2000::/3", inverted=True)
+
+
+def test_ipv6_failed_socket_is_not_credited_without_counter_change():
+    counts = iter([table6(0, 0), table6(1, 0),
+                   table6(1, 0), table6(1, 0),
+                   table6(1, 0), table6(1, 0),
+                   table6(1, 0), table6(1, 2)])
+    def fake_run(_compose, args):
+        if "ip6tables-save" in args:
+            return subprocess.CompletedProcess(args, 0, next(counts))
+        return subprocess.CompletedProcess(args, 7, "")
+    with patch("scripts.guarded_host_acceptance.run_on_host", side_effect=fake_run):
+        report = verify_ipv6(["docker", "compose"])
+    assert report["::1"] == "blocked_by_ipv6_reject_counter"
+    assert report["fc00::1"] == "connection_failed_without_counter_evidence"
+    assert report["fe80::1"] == "connection_failed_without_counter_evidence"
+    assert report["2001:db8::1"] == "blocked_by_ipv6_reject_counter"
+
+
+def test_ipv6_reachable_target_fails_acceptance():
+    def fake_run(_compose, args):
+        return subprocess.CompletedProcess(args, 0, table6())
+    with patch("scripts.guarded_host_acceptance.run_on_host", side_effect=fake_run):
+        with pytest.raises(AcceptanceError, match="Forbidden IPv6"):
+            verify_ipv6(["docker", "compose"])

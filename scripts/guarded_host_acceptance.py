@@ -29,6 +29,54 @@ def reject_packets(table: str, cidr: str) -> int:
     raise AcceptanceError("Missing REJECT counter for required destination policy")
 
 
+def ipv6_reject_packets(table: str, destination: str, *, inverted: bool = False) -> int:
+    """Read the exact rule's packet count from ip6tables-save -c output."""
+    matches = []
+    for line in table.splitlines():
+        columns = line.split()
+        rule = ["-A", "DOWNLOADER_EGRESS"] + (["!"] if inverted else []) + [
+            "-d", destination, "-j", "REJECT",
+        ]
+        # iptables-save may append the default reject type.
+        tail = columns[1:]
+        if tail[:len(rule)] == rule and (
+            len(tail) == len(rule) or
+            tail[len(rule):] == ["--reject-with", "icmp6-port-unreachable"]
+        ):
+            counter = columns[0]
+            if counter.startswith("[") and counter.endswith("]"):
+                matches.append(int(counter[1:-1].split(":")[0]))
+    if len(matches) != 1:
+        raise AcceptanceError("Missing or ambiguous IPv6 REJECT counter")
+    return matches[0]
+
+
+def verify_ipv6(compose: list[str]) -> dict[str, str]:
+    """Distinguish observed firewall rejection from unproven socket failure."""
+    command = ["exec", "-T", "egress-guard", "ip6tables-save", "-c", "-t", "filter"]
+    results = {}
+    for address, destination, inverted in (
+        ("::1", "2000::/3", True),
+        ("fc00::1", "2000::/3", True),
+        ("fe80::1", "2000::/3", True),
+        ("2001:db8::1", "2001:db8::/32", False),
+    ):
+        before = ipv6_reject_packets(require_ok(compose, command, "IPv6 counters"),
+                                     destination, inverted=inverted)
+        denied = run_on_host(compose, [
+            "exec", "-T", "downloader-server", "curl",
+            "--noproxy", "*", "--silent", "--output", "/dev/null",
+            "--connect-timeout", "2", "--max-time", "4", f"http://[{address}]/",
+        ])
+        if denied.returncode == 0:
+            raise AcceptanceError("Forbidden IPv6 address was reachable")
+        after = ipv6_reject_packets(require_ok(compose, command, "IPv6 counters"),
+                                    destination, inverted=inverted)
+        results[address] = ("blocked_by_ipv6_reject_counter" if after > before
+                            else "connection_failed_without_counter_evidence")
+    return results
+
+
 def run_on_host(compose: list[str], args: list[str]) -> subprocess.CompletedProcess[str]:
     return subprocess.run(
         compose + args, capture_output=True, text=True, check=False,
@@ -139,15 +187,7 @@ def verify(compose: list[str]) -> dict[str, object]:
     if reject_packets(redirected, "169.254.0.0/16") <= redirect_before:
         raise AcceptanceError("Redirect did not reach the kernel REJECT policy")
 
-    for target6 in ("[::1]", "[fc00::1]", "[fe80::1]", "[2001:db8::1]"):
-        denied = run_on_host(compose, [
-            "exec", "-T", "downloader-server", "curl",
-            "--noproxy", "*", "--silent", "--output", "/dev/null",
-            "--connect-timeout", "2", "--max-time", "4",
-            f"http://{target6}/",
-        ])
-        if denied.returncode == 0:
-            raise AcceptanceError("Forbidden IPv6 address was reachable")
+    ipv6_results = verify_ipv6(compose)
 
     return {
         "guarded_namespace_health": "passed",
@@ -159,7 +199,10 @@ def verify(compose: list[str]) -> dict[str, object]:
         "metadata_destination": "blocked_by_ipv4_reject_counter",
         "loopback_destination": "blocked_by_ipv4_reject_counter",
         "actual_http_redirect": "blocked_by_ipv4_reject_counter",
-        "ipv6_reserved_probe": "denied_or_no_route",
+        "ipv6_reserved_probe": ("blocked_by_ipv6_reject_counters" if all(
+            result == "blocked_by_ipv6_reject_counter" for result in ipv6_results.values()
+        ) else "incomplete_kernel_counter_evidence"),
+        "ipv6_probe_details": ipv6_results,
         "production_approved": False,
         "note": "This verifies the current host kernel policy, not end-to-end WebDAV, every public engine, or remote Nextcloud.",
     }
