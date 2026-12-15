@@ -808,3 +808,31 @@ def test_private_preview_exclusive_cleanup_and_no_job_identity(client, settings,
         finally:
             await manager.close()
     asyncio.run(run())
+
+
+def test_reconcile_rechecks_mode_after_waiting_for_service_lock(client, settings, monkeypatch):
+    async def run():
+        manager, _ = setup_service(client, settings, mode="always")
+        service = manager.services["cobalt"]
+        starts = []
+
+        async def record_start(name):
+            starts.append(name)
+
+        monkeypatch.setattr(manager, "_start", record_start)
+        await service.lock.acquire()
+        try:
+            task = asyncio.create_task(manager.reconcile())
+            await asyncio.sleep(0)
+            assert not task.done()
+            set_mode(manager, "on-demand")
+        finally:
+            service.lock.release()
+        try:
+            await asyncio.wait_for(task, 5)
+            assert starts == []
+            assert service.process is None
+        finally:
+            await manager.close()
+
+    asyncio.run(run())
