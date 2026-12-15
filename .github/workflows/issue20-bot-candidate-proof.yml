@@ -39,8 +39,16 @@ jobs:
         run: |
           set -euo pipefail
           git fetch origin main
+          # Require reviewed production gate to be present in main before proof.
+          git show origin/main:scripts/required_pr_checks.py | grep -q "def verify_dispatched_checks"
           branch="automatic/engine-update-$GITHUB_RUN_ID"
           git switch -c "$branch" origin/main
+          python - <<'PY'
+          import yaml
+          from pathlib import Path
+          steps = yaml.safe_load(Path(".github/workflows/pinned-engine-updates.yml").read_text())["jobs"]["candidate-gate"]["steps"]
+          Path("/tmp/issue20-dispatch.sh").write_text(next(s["run"] for s in steps if s.get("name") == "Dispatch and await independent required candidate CI"))
+          PY
           python -m scripts.engine_updates --report /tmp/engine-update-report.json --apply
           if git diff --quiet -- requirements.txt; then
             echo "No eligible Python update; using an explicitly metadata-only probe"
@@ -86,7 +94,14 @@ jobs:
           gh pr checks "$PR" --json name,workflow,state,event,link > candidate-pr-checks.json || true
           cat candidate-pr-checks.json
           gh api --paginate --slurp "repos/$GITHUB_REPOSITORY/commits/$CANDIDATE_SHA/check-runs?per_page=100&filter=all" > candidate-check-runs.json
-          python -m scripts.required_pr_checks candidate-pr-checks.json
+          python - <<'PY'
+          import json, os
+          from pathlib import Path
+          from scripts.required_pr_checks import verify_dispatched_checks
+          pages = json.loads(Path("candidate-check-runs.json").read_text())
+          runs = json.loads(Path("candidate-dispatched-runs.json").read_text())
+          verify_dispatched_checks([c for page in pages for c in page["check_runs"]], os.environ["CANDIDATE_SHA"], os.environ["GITHUB_REPOSITORY"], runs)
+          PY
           echo BOT_ONLY_PR_REQUIRED_CHECKS=PASS
       - uses: actions/upload-artifact@v4
         if: always()
@@ -97,6 +112,7 @@ jobs:
             ordinary-jobs-*.json
             candidate-pr-checks.json
             candidate-check-runs.json
+            candidate-dispatched-runs.json
             /tmp/engine-update-report.json
           if-no-files-found: warn
       - name: Close temporary bot PR without merging
