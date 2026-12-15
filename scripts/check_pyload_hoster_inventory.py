@@ -92,5 +92,46 @@ def main():
     print("PINNED_PYLOAD_HOSTER_INVENTORY=PASS", flush=True)
 
 
+def verify_runtime_selection():
+    """Run upstream's actual index and selection, without starting downloads."""
+    import logging
+    import tempfile
+    from types import SimpleNamespace
+    from pyload.core.managers.plugin_manager import PluginManager
+
+    # Only persistence/logging collaborators are inert. Plugin discovery,
+    # priority, last-match optimization and module loading are upstream code.
+    with tempfile.TemporaryDirectory() as profile:
+        config = SimpleNamespace(plugin={}, pluginpath=profile,
+                                 save_config=lambda *args: None,
+                                 add_plugin_config=lambda *args: None,
+                                 delete_config=lambda *args: None)
+        core = SimpleNamespace(userdir=profile, config=config, debug=0,
+                               log=logging.getLogger("pyload-selection"),
+                               _=lambda message: message)
+        manager = PluginManager(core)
+        core.plugin_manager = manager
+        expected = [(url, name) for name, url in URL_FIXTURES.items()
+                    if name != "UploadedTo"]
+        unknown = ("https://example.invalid/file/abcdef", "DefaultPlugin")
+        # Test both fresh and cached matching in mixed/repeated batches.
+        for batch in (expected, list(reversed(expected)), expected + expected,
+                      [unknown, *expected, unknown]):
+            actual = manager.parse_urls([url for url, _ in batch])
+            assert actual == batch, {"expected_plugins": [n for _, n in batch],
+                                     "actual_plugins": [n for _, n in actual]}
+        for _, name in expected:
+            metadata, kind = manager.find_plugin(name)
+            assert kind == "downloader" and metadata["user"] is False, name
+            cls = manager.load_class(kind, name)
+            assert cls is not None and cls.__name__ == name, name
+        print(json.dumps({"runtime_selected": [name for _, name in expected],
+                          "unknown_selection": unknown[1],
+                          "legacy_uploaded_indexed": "UploadedTo" in manager.downloader_plugins,
+                          "external_provider_tested": False}, sort_keys=True), flush=True)
+        print("PINNED_PYLOAD_PLUGIN_MANAGER_SELECTION=PASS", flush=True)
+
+
 if __name__ == "__main__":
     main()
+    verify_runtime_selection()
