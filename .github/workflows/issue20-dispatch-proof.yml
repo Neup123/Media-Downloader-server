@@ -1,7 +1,7 @@
 name: Issue 20 isolated dispatch proof
 on:
   pull_request:
-    types: [opened]
+    types: [opened, synchronize]
     branches: [main]
 permissions:
   contents: read
@@ -44,16 +44,35 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
           PR: ${{ github.event.pull_request.number }}
+          CANDIDATE_SHA: ${{ github.event.pull_request.head.sha }}
+          CANDIDATE_BRANCH: ${{ github.head_ref }}
         run: |
           set -euo pipefail
+          test "$(gh pr view "$PR" --json headRefOid --jq .headRefOid)" = "$CANDIDATE_SHA"
+          # The CLI PR rollup can omit event metadata; preserve it unfiltered
+          # and independently bind each dispatched job to the exact SHA.
           gh pr checks "$PR" --repo "$GITHUB_REPOSITORY" --json name,workflow,state,event,link > /tmp/issue20-checks.json || true
+          cat /tmp/issue20-checks.json
+          gh api --paginate --slurp "repos/$GITHUB_REPOSITORY/commits/$CANDIDATE_SHA/check-runs?per_page=100&filter=all" > /tmp/issue20-commit-checks.json
+          for workflow in test.yml live-nextcloud-e2e.yml; do
+            gh run list --workflow "$workflow" --branch "$CANDIDATE_BRANCH" --commit "$CANDIDATE_SHA" --event workflow_dispatch --json databaseId,headSha,status,conclusion > "/tmp/$workflow-runs.json"
+          done
           python - <<'PY'
-          import json
+          import json, os, re
           from pathlib import Path
-          from scripts.required_pr_checks import verify_checks
+          from scripts.required_pr_checks import REQUIRED, verify_checks
+          sha = os.environ["CANDIDATE_SHA"]
           rows = json.loads(Path("/tmp/issue20-checks.json").read_text())
-          dispatched = [r for r in rows if r.get("event") == "workflow_dispatch"]
-          verify_checks(dispatched)
-          print(json.dumps(dispatched, indent=2))
+          verify_checks(rows)
+          checks = [c for page in json.loads(Path("/tmp/issue20-commit-checks.json").read_text()) for c in page["check_runs"]]
+          for file, workflow in (("test.yml", "Test"), ("live-nextcloud-e2e.yml", "Live Nextcloud WebDAV E2E")):
+              runs = json.loads(Path(f"/tmp/{file}-runs.json").read_text())
+              assert len(runs) == 1, runs
+              run = runs[0]
+              assert run["headSha"] == sha and run["status"] == "completed" and run["conclusion"] == "success", run
+              for _, name in sorted(pair for pair in REQUIRED if pair[0] == workflow):
+                  matches = [c for c in checks if c["name"] == name and c["head_sha"] == sha and re.search(rf"/actions/runs/{run['databaseId']}/job/\d+$", c["details_url"])]
+                  assert len(matches) == 1 and matches[0]["status"] == "completed" and matches[0]["conclusion"] == "success", (workflow, name)
+                  print(workflow, name, matches[0]["details_url"])
           print("DISPATCHED_REQUIRED_PR_CHECKS_VISIBLE=PASS")
           PY
