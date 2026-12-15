@@ -10,6 +10,7 @@ from __future__ import annotations
 
 import argparse
 import json
+import re
 import subprocess
 import sys
 from pathlib import Path
@@ -52,8 +53,10 @@ def ipv6_reject_packets(table: str, destination: str, *, inverted: bool = False)
             tail[len(rule):] == ["--reject-with", "icmp6-port-unreachable"]
         ):
             counter = columns[0]
-            if counter.startswith("[") and counter.endswith("]"):
-                matches.append(int(counter[1:-1].split(":")[0]))
+            match = re.fullmatch(r"\[([0-9]+):([0-9]+)\]", counter)
+            if not match:
+                raise AcceptanceError("Malformed IPv6 REJECT packet counter")
+            matches.append(int(match.group(1)))
     if len(matches) != 1:
         raise AcceptanceError("Missing or ambiguous IPv6 REJECT counter")
     return matches[0]

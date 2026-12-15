@@ -180,3 +180,17 @@ def test_ipv6_reachable_target_fails_acceptance():
 def test_ipv4_counter_rejects_noncanonical_or_ambiguous_evidence(mutation):
     with pytest.raises(AcceptanceError):
         reject_packets(mutation(table(meta=7)), "169.254.0.0/16")
+
+
+@pytest.mark.parametrize("counter", ["[-1:0]", "[1]", "[1:-2]", "[1:2:3]", "[x:0]", "[١:0]", "[]"])
+def test_ipv6_counter_requires_unsigned_packet_and_byte_fields(counter):
+    from scripts.guarded_host_acceptance import ipv6_reject_packets
+    rule = f"{counter} -A DOWNLOADER_EGRESS ! -d 2000::/3 -j REJECT"
+    with pytest.raises(AcceptanceError, match="Malformed IPv6"):
+        ipv6_reject_packets(rule, "2000::/3", inverted=True)
+
+
+def test_ipv6_counter_accepts_exact_unsigned_pair():
+    from scripts.guarded_host_acceptance import ipv6_reject_packets
+    assert ipv6_reject_packets("[42:2048] -A DOWNLOADER_EGRESS ! -d 2000::/3 -j REJECT",
+                               "2000::/3", inverted=True) == 42
