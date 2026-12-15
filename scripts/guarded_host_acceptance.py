@@ -66,7 +66,7 @@ def verify_ipv6(compose: list[str]) -> dict[str, str]:
         denied = run_on_host(compose, [
             "exec", "-T", "downloader-server", "curl",
             "--noproxy", "*", "--silent", "--output", "/dev/null",
-            "--connect-timeout", "2", "--max-time", "4", f"http://[{address}]/",
+            "--connect-timeout", "2", "--max-time", "4", f"http://[{address + '%25lo' if address.startswith('fe80:') else address}]/",
         ])
         if denied.returncode == 0:
             raise AcceptanceError("Forbidden IPv6 address was reachable")

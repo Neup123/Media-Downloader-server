@@ -142,11 +142,33 @@ jobs:
           "${compose[@]}" exec -T egress-guard ip6tables -w -C OUTPUT -j DOWNLOADER_EGRESS
           echo "Downloader namespace private/metadata/IPv6 egress rejection: PASS"
 
+      - name: Install local-only IPv6 probe addresses in disposable namespace
+        shell: bash
+        run: |
+          set -euo pipefail
+          compose=(docker compose --env-file .env.egress -f compose.egress.yaml)
+          guard=$("${compose[@]}" ps -q egress-guard)
+          pid=$(docker inspect --format '{{.State.Pid}}' "$guard")
+          test "$pid" -gt 1
+          # Local /128 addresses ensure routing reaches OUTPUT without sending
+          # any packet outside this disposable namespace. Do not alter rules.
+          for address in fc00::1 fe80::1 2001:db8::1; do
+            sudo nsenter --target "$pid" --net ip -6 addr add "$address/128" dev lo nodad
+            sudo nsenter --target "$pid" --net ip -6 route get "$address" oif lo
+          done
+
       - name: Reproduce host acceptance using portable WSL/Linux probe
         shell: bash
         run: |
           set -euo pipefail
-          python3 scripts/guarded_host_acceptance.py --env-file .env.egress --compose-file compose.egress.yaml
+          python3 scripts/guarded_host_acceptance.py --env-file .env.egress --compose-file compose.egress.yaml | tee /tmp/guarded-host-report.json
+          python3 - <<'PY'
+          import json
+          with open("/tmp/guarded-host-report.json", encoding="utf-8") as source:
+              report = json.load(source)
+          assert report["ipv6_reserved_probe"] == "blocked_by_ipv6_reject_counters", report["ipv6_probe_details"]
+          print("Controlled IPv6 kernel counter evidence: PASS")
+          PY
 
       - name: Collect diagnostics on failure
         if: failure()
