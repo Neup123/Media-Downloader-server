@@ -146,3 +146,5 @@ USER downloader
 FROM runtime AS production
 
 FROM cobalt-runtime AS qa-candidate
+
+CMD ["sh", "-ec", "export APP_API_TOKEN=$(python -c 'import secrets; print(secrets.token_urlsafe(48))'); exec uvicorn app.main:app --host 0.0.0.0 --port 8080 --no-proxy-headers"]
