@@ -17,7 +17,9 @@ test "$after" -gt "$before"
 echo "QA_IPV4_LOOPBACK_REJECT_COUNTER_PASS before=$before after=$after"
 
 # Test an owned IPv6 documentation address on loopback; never contact an external host.
-ip -6 addr add 2001:db8::72/128 dev lo nodad
+ip -6 addr add 2001:db8::72/128 dev lo
+# BusyBox ip lacks nodad; allow duplicate-address detection to settle.
+sleep 2
 trap 'ip -6 addr del 2001:db8::72/128 dev lo' EXIT
 v6counter() {
   ip6tables -w -nvxL DOWNLOADER_EGRESS | awk '$3=="REJECT" && $9=="2001:db8::/32" {print $1}'
