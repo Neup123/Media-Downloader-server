@@ -77,6 +77,9 @@ class PyloadManualTask:
     token: str = field(repr=False)
     deadline: float
     consumed: bool = False
+    # One local OCR attempt per live owned package, inherited by later tasks.
+    # This never marks a response consumed; only the canonical answer path does.
+    local_ocr_attempted: bool = False
 
 
 @dataclass(frozen=True)
@@ -380,6 +383,8 @@ class BackgroundServices:
             if self._owned_pyload_binding_locked(service, job_id, owner_id) is not binding or task is None:
                 return None
             previous = service.pyload_manual_tasks.get(job_id)
+            attempted = bool(previous is not None and previous.binding is binding
+                             and previous.local_ocr_attempted)
             now = time.monotonic()
             deadline = now + task["seconds_remaining"]
             if previous is not None and previous.binding is binding:
@@ -396,16 +401,52 @@ class BackgroundServices:
             else:
                 previous = None
             if previous is None:
-                previous = PyloadManualTask(binding, task["task_id"], uuid4().hex, deadline)
+                previous = PyloadManualTask(binding, task["task_id"], uuid4().hex, deadline,
+                                            local_ocr_attempted=attempted)
                 service.pyload_manual_tasks[job_id] = previous
             return {"verification_id": previous.token, "image_mime": task["image_mime"],
                     "image_base64": task["image_base64"],
                     "seconds_remaining": max(0, int(previous.deadline - now))}
 
+    async def _try_owned_local_text(self, job_id, owner_id, view):
+        """Claim at most one local attempt under the current owned lease.
+
+        OCR-attempt state: unattempted -> attempted (single writer here);
+        never resets on a newer task in the same bound package. Lease
+        revocation clears the existing task record. Low confidence does
+        not consume the response token or alter the manual state.
+        """
+        from app.local_text_ocr import OCR_TIMEOUT_SECONDS, recognize_local_text
+        if view is None or view["seconds_remaining"] <= OCR_TIMEOUT_SECONDS + 2:
+            return
+        service = self.services["pyload"]
+        async with service.lock:
+            binding = self._owned_pyload_binding_locked(service, job_id, owner_id)
+            task = service.pyload_manual_tasks.get(job_id)
+            if (binding is None or task is None or task.binding is not binding
+                    or task.token != view["verification_id"] or task.consumed
+                    or task.local_ocr_attempted
+                    or task.deadline - time.monotonic() <= OCR_TIMEOUT_SECONDS + 2):
+                return
+            task.local_ocr_attempted = True
+        try:
+            # Model runs locally without holding the service lock; a manual
+            # response or cancellation may win. No retry on slow inference.
+            answer = await asyncio.wait_for(
+                asyncio.to_thread(recognize_local_text, view["image_base64"], view["image_mime"]),
+                timeout=OCR_TIMEOUT_SECONDS)
+        except TimeoutError:
+            return
+        if answer:
+            # Reuse the one-use owner/task/expiry checks and exact native
+            # task response; never invent a second submission or paid fallback.
+            await self.answer_pyload_manual_task(job_id, owner_id, view["verification_id"], answer)
+
     async def pyload_wait_deadline(self, job_id, owner_id, *, was_waiting=False):
-        """Worker poll: derive state from the existing live owned task, never raw IDs."""
+        """Worker poll: local-first, then existing live owned manual wait."""
         from app.engine_failures import EngineFailure, EngineFailureKind
         view = await self.read_pyload_manual_task(job_id, owner_id)
+        await self._try_owned_local_text(job_id, owner_id, view)
         service = self.services["pyload"]
         async with service.lock:
             binding = self._owned_pyload_binding_locked(service, job_id, owner_id)
@@ -437,7 +478,7 @@ class BackgroundServices:
         return waiting
 
     async def answer_pyload_manual_task(self, job_id, owner_id, verification_id, answer):
-        """One opaque human-response token, valid only for the current owned lease."""
+        """One opaque response token, valid only for the current owned lease."""
         from app.adapters.pyload_candidate import submit_manual_answer, valid_manual_answer
         if not isinstance(verification_id, str) or not valid_manual_answer(answer):
             return False

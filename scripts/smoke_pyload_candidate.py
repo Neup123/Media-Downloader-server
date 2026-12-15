@@ -94,6 +94,9 @@ async def verify_package_handoff(root, manager, settings, sessions, control):
     worker.services = manager
     observed_bindings = []
     owner = settings.pyload_isolated_fixture_owner
+    auto_ocr = os.getenv("PYLOAD_ISOLATED_OCR_SMOKE") == "1"
+    if auto_ocr:
+        assert owner == "admin"
     original_binding = manager.bind_pyload_package
     async def verify_binding(job_id, identity):
         await original_binding(job_id, identity)
@@ -146,6 +149,7 @@ async def verify_package_handoff(root, manager, settings, sessions, control):
                         if state == "captcha-waiting":
                             assert job.progress["verification_expires_at"] > time.time()
                     if state == "captcha-waiting" and not manual_answered:
+                        assert not auto_ocr, "High confidence synthetic text unexpectedly required manual input"
                         assert owner == "admin" and not requests
                         assert worker._available_slots() == 1
                         prefix = "/api/v1/pyload/manual"
@@ -176,7 +180,9 @@ async def verify_package_handoff(root, manager, settings, sessions, control):
             for active in tuple(worker._active):
                 active.cancel()
             await asyncio.gather(*worker._active, return_exceptions=True)
-        assert manual_answered == (owner is not None), "Expected actual owned manual wait before fixture completion"
+        assert manual_answered == (owner is not None and not auto_ocr), "Unexpected manual input for fixture"
+        if auto_ocr:
+            print("ACTUAL_OWNED_LOCAL_OCR_RESUME=PASS", flush=True)
         assert len(records) == 1 and records[0]["verified"] and requests
         if os.getenv("PYLOAD_ISOLATED_WEBDAV_SMOKE") == "1":
             from urllib.parse import urlsplit
@@ -306,7 +312,33 @@ async def smoke():
             fixture_plugin = profile / "plugins" / "downloaders" / "FixtureManualDownload.py"
             fixture_plugin.parent.mkdir(parents=True, exist_ok=True)
             assert not fixture_plugin.exists()
-            shutil.copyfile(ROOT / "scripts/fixtures/FixtureManualDownload.py", fixture_plugin)
+            template = ROOT / "scripts/fixtures/FixtureManualDownload.py"
+            if os.getenv("PYLOAD_ISOLATED_OCR_SMOKE") == "1":
+                from app.local_text_ocr import recognize_local_text
+                from synthetic_ocr_fixture import synthetic_samples
+                # Choose a known benign generated text the actual installed
+                # model can recognize confidently. The separate pyLoad
+                # worker must recognize it again, without manual input.
+                for known, encoded in synthetic_samples():
+                    result = recognize_local_text(encoded, "image/png")
+                    assert result is None or result == known
+                    if result == known:
+                        break
+                else:
+                    raise AssertionError("No high-confidence benign OCR fixture")
+                import re
+                plugin_text = template.read_text()
+                plugin_text, count = re.subn(r'^FIXTURE_IMAGE_BASE64 = ".*"$',
+                                             "FIXTURE_IMAGE_BASE64 = " + repr(encoded),
+                                             plugin_text, flags=re.MULTILINE)
+                assert count == 1
+                plugin_text, count = re.subn(r'^FIXTURE_EXPECTED_ANSWER = ".*"$',
+                                             "FIXTURE_EXPECTED_ANSWER = " + repr(known),
+                                             plugin_text, flags=re.MULTILINE)
+                assert count == 1
+                fixture_plugin.write_text(plugin_text)
+            else:
+                shutil.copyfile(template, fixture_plugin)
             encryption_key = Fernet.generate_key().decode("ascii")
         else:
             encryption_key = None

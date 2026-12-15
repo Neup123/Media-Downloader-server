@@ -221,3 +221,43 @@ still reports production activation unavailable.
 The disposable WebDAV smoke now installs a fixture-only upstream downloader plugin into its newly generated pyLoad profile. It matches only the fixed network-none local fixture, asserts zero capabilities and no external network, uses the actual upstream manual image task factory and requires a fixed synthetic test response before the ordinary file transfer. The existing worker must persist the owned waiting state and free the global slot; the real authenticated Core HTTP boundary must deny anonymous and cross-owner reads and responses, expose the bounded owned image, accept one response, reject replay, clear waiting metadata and complete the existing verified WebDAV delivery. The local no-owner smoke remains unchanged. This is not a real provider challenge, automatic solving, native Nextcloud UI or production admission. The fixture is never installed by the production build.
 
 The owned manual-response path attaches its authenticated trusted client while the exact single-file package is still in the collector, before queue admission. This uses the pinned upstream presence marker and returns only a strict acknowledgement; collector attachment does not expose a task or start a transfer. The ordinary image and answer routes continue requiring the exact queued package. A denied or ambiguous attachment fails the job and cleans up the owned collector without queueing it. The isolated fixture now presents its synthetic challenge immediately, without a test-only delay.
+
+## Local-only text recognition (owner decision, Core #165)
+
+The disposable candidate worker now tries the existing hash-qualified
+ddddocr 1.6.1 model in process, on demand, only for the canonical live
+owner-bound textual PNG/JPEG task. No image, inferred text or key is sent to
+an external solver. The candidate runs with no external network; no paid
+provider connection is selected or contacted. The previously added
+candidate credential-store contract is not an OCR provider and is not
+called by this flow. The owner has superseded the earlier paid-solver
+proposal; no stored credentials are deleted.
+
+A conservative minimum per-character model score of 0.95 and agreement
+with ordinary decoding are required; this is a heuristic, not a calibrated
+accuracy guarantee. Only 2–32 ASCII letters/digits, bounded single-frame
+raster images and a live owner lease are eligible. Missing dependency,
+malformed or unsupported image, uncertain recognition and an inference
+timeout leave the existing manual-verification UI/notification path
+available. There is at most one attempted local recognition per live
+package/lease; later challenges are manual, not repeated automatic guesses.
+A manual answer or cancellation can win while inference runs. The existing
+single-use response path alone submits an answer; ambiguous results are not
+retried. No token, interactive or slider challenges are automatically solved.
+
+State table: an owned task starts unattempted; the worker's service manager
+claims attempted once under its lock; subsequent tasks in the same live
+binding inherit attempted; revoking the binding clears the ephemeral task
+record. Manual submission remains governed by the unchanged
+unconsumed-to-consumed one-use transition. No image or OCR text is persisted.
+
+The offline candidate workflow tests actual installed-model recognition
+and the confidence gate on generated benign text. Unit tests cover
+confidence rejection, actual owner/task checks, single attempt and manual
+fallback. The existing network-none real pyLoad/WebDAV smoke exercises its
+tiny unsupported-image manual fallback, then a separate fresh profile with
+generated benign high-confidence text that must resume automatically and
+verify actual WebDAV delivery without a human response. The production registry remains
+closed: actual authorized hoster acceptance and production-safe pyLoad
+admission/egress are separate requirements. No external challenge,
+provider payment, production deployment or external OCR service is tested.
