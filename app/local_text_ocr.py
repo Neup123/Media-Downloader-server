@@ -18,6 +18,31 @@ MIN_CHARACTER_SCORE = 0.95
 OCR_TIMEOUT_SECONDS = 8
 
 
+def probability_rows(prediction, distribution):
+    """Normalize documented legacy and modular upstream probability schemas.
+
+    The modular model returns a singleton batch axis in either position.
+    Never accept multiple batches or an inconsistent reported text.
+    """
+    if not isinstance(distribution, dict):
+        return None
+    if "probability" in distribution and "charsets" in distribution:
+        alphabet = list(distribution["charsets"])
+        rows = list(distribution["probability"])
+    elif {"text", "probabilities", "charset"} <= set(distribution):
+        if distribution["text"] != prediction:
+            return None
+        alphabet = list(distribution["charset"])
+        rows = list(distribution["probabilities"])
+        if len(rows) == 1 and rows[0] and isinstance(rows[0][0], (list, tuple)):
+            rows = list(rows[0])
+        elif rows and all(len(row) == 1 and isinstance(row[0], (list, tuple)) for row in rows):
+            rows = [row[0] for row in rows]
+    else:
+        return None
+    return alphabet, rows
+
+
 def confident_text(prediction, distribution):
     """Require the documented probability output to agree with ordinary OCR.
 
@@ -27,11 +52,11 @@ def confident_text(prediction, distribution):
     """
     if not isinstance(prediction, str) or not re.fullmatch(r"[A-Za-z0-9]{2,32}", prediction):
         return None
-    if not isinstance(distribution, dict):
-        return None
     try:
-        alphabet = list(distribution["charsets"])
-        rows = list(distribution["probability"])
+        normalized = probability_rows(prediction, distribution)
+        if normalized is None:
+            return None
+        alphabet, rows = normalized
         if not 2 <= len(alphabet) <= 20000 or not 1 <= len(rows) <= 512:
             return None
         raw, collapsed = [], []

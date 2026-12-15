@@ -34,3 +34,10 @@ def test_invalid_or_non_raster_input_declines_without_model():
     assert recognize_local_text("invalid", "image/png") is None
     assert recognize_local_text("a" * 140000, "image/png") is None
     assert recognize_local_text("aGVsbG8=", "text/html") is None
+
+def test_modular_probability_schema_and_singleton_batch_axes():
+    for tensor in ([[row(1), row(2)]], [[row(1)], [row(2)]], [row(1), row(2)]):
+        assert confident_text("AB", {"text": "AB", "charset": ALPHABET, "probabilities": tensor}) == "AB"
+    assert confident_text("AB", {"text": "BA", "charset": ALPHABET, "probabilities": [row(1), row(2)]}) is None
+    assert confident_text("AB", {"text": "AB", "charset": ALPHABET,
+                             "probabilities": [[row(1), row(2)], [row(1), row(2)]]}) is None
