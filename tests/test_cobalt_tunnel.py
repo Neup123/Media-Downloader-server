@@ -2,7 +2,7 @@
 import asyncio
 import json
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
-from threading import Thread
+from threading import Event, Thread
 
 import pytest
 
@@ -72,6 +72,11 @@ def local_api():
             self.send_header("Content-Type", mime)
             self.send_header("Content-Length", str(self.server.length))
             self.end_headers()
+            if self.path == self.server.stall_path:
+                self.wfile.flush()
+                self.server.stalled.set()
+                self.server.unstall.wait(5)
+                return
             self.wfile.write(b"synthetic fixture bytes")
 
     server = ThreadingHTTPServer(("127.0.0.1", 0), Handler)
@@ -82,12 +87,16 @@ def local_api():
     server.code = 200
     server.mime = "video/mp4"
     server.item_responses = {}
+    server.stall_path = None
+    server.stalled = Event()
+    server.unstall = Event()
     server.length = len(b"synthetic fixture bytes")
     thread = Thread(target=server.serve_forever, daemon=True)
     thread.start()
     try:
         yield server
     finally:
+        server.unstall.set()
         server.shutdown()
         server.server_close()
         thread.join(timeout=3)
@@ -312,3 +321,32 @@ def test_download_resolution_has_absolute_deadline(local_api, tmp_path, monkeypa
     assert cancelled == [True]
     assert not local_api.requests
     assert not list(tmp_path.iterdir())
+
+
+@pytest.mark.parametrize("carousel", [False, True])
+def test_cancel_during_stalled_media_read_rolls_back(local_api, tmp_path, carousel):
+    if carousel:
+        set_carousel(local_api)
+        local_api.stall_path = "/tunnel?id=video"
+    else:
+        local_api.stall_path = "/tunnel?id=synthetic-secret"
+
+    async def cancel():
+        return local_api.stalled.is_set()
+
+    async def exercise():
+        with pytest.raises(asyncio.CancelledError):
+            async with asyncio.timeout(3):
+                await run_cobalt_tunnel(
+                    url=INSTAGRAM_POST if carousel else "https://www.youtube.com/watch?v=dQw4w9WgXcQ",
+                    base_url=local_api.base, workdir=tmp_path, on_progress=noop,
+                    on_log=noop, is_cancelled=cancel,
+                )
+
+    try:
+        asyncio.run(exercise())
+        assert local_api.stalled.is_set()
+        assert not list(tmp_path.iterdir())
+        assert local_api.requests[-1] == ("GET", local_api.stall_path)
+    finally:
+        local_api.unstall.set()

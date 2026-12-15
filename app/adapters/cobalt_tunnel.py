@@ -20,6 +20,7 @@ from app.security import UnsafeUrlError, validate_target_url
 
 MAX_RESPONSE_BYTES = 64 * 1024
 RESOLUTION_TIMEOUT_SECONDS = 30
+CANCELLATION_POLL_SECONDS = 0.25
 MEDIA_TYPE_PREFIXES = ("video/", "audio/", "image/")
 MEDIA_TYPES = {"application/octet-stream", "application/ogg"}
 
@@ -177,6 +178,28 @@ async def inspect_cobalt_post(*, url: str, base_url: str, api_key: str | None = 
         raise EngineFailure(EngineFailureKind.NETWORK, "cobalt local inspection failed") from None
 
 
+async def _cancellable_chunks(response, is_cancelled):
+    """Poll the existing job cancellation predicate even during a blocked read."""
+    iterator = response.aiter_raw(chunk_size=65536)
+    while True:
+        pending = asyncio.create_task(anext(iterator))
+        try:
+            while not pending.done():
+                await asyncio.wait({pending}, timeout=CANCELLATION_POLL_SECONDS)
+                if await is_cancelled():
+                    raise asyncio.CancelledError
+            try:
+                chunk = pending.result()
+            except StopAsyncIteration:
+                return
+        finally:
+            # Never close the response while an outstanding read owns it.
+            if not pending.done():
+                pending.cancel()
+            await asyncio.gather(pending, return_exceptions=True)
+        yield chunk
+
+
 async def run_cobalt_tunnel(*, url: str, base_url: str, workdir: Path,
                             on_progress, on_log, is_cancelled, api_key: str | None = None) -> list[Path]:
     base = _resolution_endpoint(url, base_url, api_key)
@@ -230,7 +253,7 @@ async def run_cobalt_tunnel(*, url: str, base_url: str, workdir: Path,
                     downloaded = 0
                     with candidate.open("xb") as output:
                         partial = candidate
-                        async for chunk in response.aiter_raw(chunk_size=65536):
+                        async for chunk in _cancellable_chunks(response, is_cancelled):
                             if await is_cancelled():
                                 raise asyncio.CancelledError
                             output.write(chunk)
