@@ -73,12 +73,15 @@ python3 scripts/guarded_host_acceptance.py --env-file .env \
 
 The script does not create or delete containers, files, credentials, app
 passwords, or destinations. It checks real policy chains inside the guard
-container, probes the actual downloader namespace, and requires the kernel
+container, proves that Docker's embedded resolver answers for the existing
+Compose service alias over both UDP and TCP from the downloader process
+(no external DNS host), and requires the kernel
 `REJECT` counters to advance for DNS-override/metadata, loopback, RFC1918
 10/8 and 192.168/16, and controlled redirect requests. A socket failure alone is not sufficient
 evidence; the output is sanitized JSON without credentials or media URLs.
 IPv6 probes can also fail because no route exists, so the report
-distinguishes that from a verified IPv6 packet counter.
+distinguishes that from a verified IPv6 packet counter. This host probe
+never adds IP addresses or routes.
 
 Passing on Linux CI is **not** WSL acceptance. A successful host probe
 still reports `production_approved: false` because authenticated remote
@@ -93,7 +96,11 @@ into issue comments.
 `egress-guard-e2e.yml` builds the guarded Compose stack on an ephemeral
 Linux runner, waits for kernel policy installation, probes the actual
 downloader namespace (not just the sidecar) for blocked private, metadata,
-loopback and IPv6 destinations. It also checks that an actual HTTP redirect\nfrom the local app points at a prohibited IP and that following it fails\ninside the guarded downloader namespace, then removes containers and volumes.
+loopback and IPv6 destinations. The disposable CI namespace temporarily
+assigns fixed reserved IPv6 /128 aliases on loopback, runs the same portable
+probe, requires positive embedded DNS and exact IPv6 REJECT counter increases
+for all four IPv6 targets, then removes the aliases. This is a local kernel
+fixture, not an external IPv6 reachability test. It also checks that an actual HTTP redirect\nfrom the local app points at a prohibited IP and that following it fails\ninside the guarded downloader namespace, then removes containers and volumes.
 
 This is the first concrete deployment boundary for issues #9 and #72;
 keep them open until platform and production acceptance are complete.

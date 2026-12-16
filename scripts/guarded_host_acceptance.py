@@ -103,6 +103,62 @@ def require_ok(compose: list[str], args: list[str], label: str) -> str:
     return result.stdout.strip()
 
 
+# Execute inside the unprivileged downloader namespace, not on the host or
+# guard. Only query Docker's embedded resolver for the existing Compose alias.
+# No DNS server, dependency or public lookup is introduced.
+DNS_PROBE = r"""
+import socket
+import struct
+
+resolver = ("127.0.0.11", 53)
+query_id = 0x37A1
+name = b"\x0cegress-guard\x00"
+question = name + struct.pack("!2H", 1, 1)
+query = struct.pack("!6H", query_id, 0x0100, 1, 0, 0, 0) + question
+
+def validate(response):
+    if len(response) < 12 + len(question):
+        raise RuntimeError("DNS response truncated")
+    identifier, flags, questions, answer_count, _, _ = struct.unpack("!6H", response[:12])
+    if (identifier != query_id or not flags & 0x8000 or flags & 0x0200
+            or flags & 0x000F or questions != 1 or answer_count < 1
+            or response[12:12 + len(question)] != question):
+        raise RuntimeError("Docker service alias DNS response invalid")
+
+with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as sock:
+    sock.settimeout(5)
+    sock.connect(resolver)
+    sock.send(query)
+    validate(sock.recv(4096))
+print("Guarded embedded DNS UDP: PASS", flush=True)
+
+with socket.create_connection(resolver, timeout=5) as sock:
+    sock.sendall(struct.pack("!H", len(query)) + query)
+    with sock.makefile("rb") as response:
+        length = response.read(2)
+        if len(length) != 2:
+            raise RuntimeError("TCP DNS length missing")
+        expected = struct.unpack("!H", length)[0]
+        if expected > 4096:
+            raise RuntimeError("TCP DNS response too large")
+        payload = response.read(expected)
+        if len(payload) != expected:
+            raise RuntimeError("TCP DNS response truncated")
+        validate(payload)
+print("Guarded embedded DNS TCP: PASS", flush=True)
+"""
+
+
+def verify_embedded_dns(compose: list[str]) -> None:
+    result = require_ok(compose, [
+        "exec", "-T", "downloader-server", "python", "-c", DNS_PROBE,
+    ], "Embedded Docker DNS over UDP and TCP")
+    if result.splitlines() != [
+        "Guarded embedded DNS UDP: PASS", "Guarded embedded DNS TCP: PASS",
+    ]:
+        raise AcceptanceError("Embedded Docker DNS proof missing transport result")
+
+
 def reject_probe(compose: list[str], target: str, *, redirect: bool = False) -> None:
     curl = [
         "exec", "-T", "downloader-server", "curl",
@@ -139,6 +195,8 @@ def verify(compose: list[str]) -> dict[str, object]:
         "--fail", "--silent", "--noproxy", "*",
         "http://127.0.0.1:8080/healthz",
     ], "Core health inside guarded namespace")
+
+    verify_embedded_dns(compose)
 
     table_command = [
         "exec", "-T", "egress-guard", "iptables",
@@ -202,6 +260,7 @@ def verify(compose: list[str]) -> dict[str, object]:
 
     return {
         "guarded_namespace_health": "passed",
+        "embedded_docker_dns_udp_tcp": "passed",
         "ipv4_and_ipv6_chains": "present",
         "private_dns_override": "blocked_by_ipv4_reject_counter",
         "rfc1918_10_and_192_ranges": "blocked_by_ipv4_reject_counters",

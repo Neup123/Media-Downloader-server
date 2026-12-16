@@ -5,8 +5,10 @@ from unittest.mock import patch
 import pytest
 
 from scripts.guarded_host_acceptance import (
-    AcceptanceError, reject_packets, reject_probe, verify, verify_ipv6, ipv6_reject_packets,
+    AcceptanceError, reject_packets, reject_probe, verify, verify_ipv6, ipv6_reject_packets, verify_embedded_dns, DNS_PROBE,
 )
+
+DNS_OK = "Guarded embedded DNS UDP: PASS\nGuarded embedded DNS TCP: PASS\n"
 
 TABLE_HEAD = (
     "Chain DOWNLOADER_EGRESS (1 references)\n"
@@ -54,6 +56,8 @@ def test_full_probe_requires_kernel_counter_confirmation():
         if "ip6tables-save" in args:
             count = next(ipv6_counts)
             return subprocess.CompletedProcess(args, 0, table6(count, count))
+        if "python" in args:
+            return subprocess.CompletedProcess(args, 0, DNS_OK)
         if "-L" in args:
             return subprocess.CompletedProcess(args, 0, next(tables))
         if "--write-out" in args:
@@ -64,6 +68,7 @@ def test_full_probe_requires_kernel_counter_confirmation():
 
     with patch("scripts.guarded_host_acceptance.run_on_host", side_effect=fake_run):
         report = verify(["docker", "compose"])
+    assert report["embedded_docker_dns_udp_tcp"] == "passed"
     assert report["metadata_destination"] == "blocked_by_ipv4_reject_counter"
     assert report["actual_http_redirect"] == "blocked_by_ipv4_reject_counter"
     assert report["rfc1918_10_and_192_ranges"] == "blocked_by_ipv4_reject_counters"
@@ -79,6 +84,8 @@ def test_full_probe_requires_kernel_counter_confirmation():
 
 def test_curl_error_alone_is_not_accepted_without_kernel_packet_count():
     def fake_run(_compose, args):
+        if "python" in args:
+            return subprocess.CompletedProcess(args, 0, DNS_OK)
         if "-L" in args:
             return subprocess.CompletedProcess(args, 0, table())
         if "curl" in args and "http://127.0.0.1:8080/healthz" not in args:
@@ -99,6 +106,8 @@ def test_private_ipv4_socket_failure_without_kernel_reject_is_not_a_pass(counts)
     tables = iter([table(), table(meta=1, loop=1), table(meta=1, loop=1, **counts)])
 
     def fake_run(_compose, args):
+        if "python" in args:
+            return subprocess.CompletedProcess(args, 0, DNS_OK)
         if "-L" in args:
             return subprocess.CompletedProcess(args, 0, next(tables))
         if "curl" in args and "http://127.0.0.1:8080/healthz" not in args:
@@ -117,6 +126,8 @@ def test_special_use_ipv4_requires_kernel_counter(benchmark, shared):
                    table(**private, benchmark=benchmark, shared=shared)])
 
     def fake_run(_compose, args):
+        if "python" in args:
+            return subprocess.CompletedProcess(args, 0, DNS_OK)
         if "-L" in args:
             return subprocess.CompletedProcess(args, 0, next(tables))
         if "curl" in args and "http://127.0.0.1:8080/healthz" not in args:
@@ -194,3 +205,28 @@ def test_ipv6_counter_accepts_exact_unsigned_pair():
     from scripts.guarded_host_acceptance import ipv6_reject_packets
     assert ipv6_reject_packets("[42:2048] -A DOWNLOADER_EGRESS ! -d 2000::/3 -j REJECT",
                                "2000::/3", inverted=True) == 42
+
+
+@pytest.mark.parametrize("exit_code,stdout", [
+    (1, DNS_OK),
+    (0, "Guarded embedded DNS UDP: PASS"),
+    (0, "Guarded embedded DNS TCP: PASS"),
+    (0, "not a verified transport result"),
+])
+def test_embedded_dns_requires_both_positive_transport_results(exit_code, stdout):
+    with patch("scripts.guarded_host_acceptance.run_on_host",
+               return_value=subprocess.CompletedProcess([], exit_code, stdout)) as runner:
+        with pytest.raises(AcceptanceError, match="Embedded Docker DNS"):
+            verify_embedded_dns(["docker", "compose"])
+        args = runner.call_args.args[1]
+        assert args == ["exec", "-T", "downloader-server", "python", "-c", DNS_PROBE]
+
+
+def test_embedded_dns_positive_proof_uses_fixed_local_resolver_and_alias():
+    with patch("scripts.guarded_host_acceptance.run_on_host",
+               return_value=subprocess.CompletedProcess([], 0, DNS_OK)):
+        verify_embedded_dns(["docker", "compose"])
+    assert '127.0.0.11' in DNS_PROBE and 'egress-guard' in DNS_PROBE
+    assert 'socket.SOCK_DGRAM' in DNS_PROBE
+    assert 'socket.create_connection' in DNS_PROBE
+    compile(DNS_PROBE, "<embedded-dns>", "exec")

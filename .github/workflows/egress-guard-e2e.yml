@@ -51,45 +51,40 @@ jobs:
           docker compose --env-file .env.egress -f compose.egress.yaml config --quiet
           docker compose --env-file .env.egress -f compose.egress.yaml up -d --build --wait
 
-      - name: Verify embedded Docker DNS over UDP and TCP inside the guarded namespace
+      - name: Reproduce host acceptance using portable WSL/Linux probe
         shell: bash
         run: |
           set -euo pipefail
-          docker compose --env-file .env.egress -f compose.egress.yaml exec -T downloader-server python - <<'PY'
-          import socket
-          import struct
-
-          # Query the Compose service alias directly, without consulting
-          # /etc/hosts or relying on any public resolver or provider.
-          resolver = ("127.0.0.11", 53)
-          query_id = 0x37A1
-          name = b"\x0cegress-guard\x00"
-          query = struct.pack("!6H", query_id, 0x0100, 1, 0, 0, 0) + name + struct.pack("!2H", 1, 1)
-
-          def validate(response):
-              assert len(response) >= 12, "DNS response header missing"
-              identifier, flags, questions, answer_count, _, _ = struct.unpack("!6H", response[:12])
-              assert identifier == query_id and flags & 0x8000 and flags & 0x000F == 0
-              assert questions == 1 and answer_count > 0, "Docker service alias was not resolved"
-
-          with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as sock:
-              sock.settimeout(5)
-              sock.connect(resolver)
-              sock.send(query)
-              validate(sock.recv(4096))
-          print("Guarded embedded DNS UDP: PASS", flush=True)
-
-          with socket.create_connection(resolver, timeout=5) as sock:
-              sock.sendall(struct.pack("!H", len(query)) + query)
-              with sock.makefile("rb") as response:
-                  length = response.read(2)
-                  assert len(length) == 2, "TCP DNS length missing"
-                  expected = struct.unpack("!H", length)[0]
-                  payload = response.read(expected)
-                  assert len(payload) == expected
-                  validate(payload)
-          print("Guarded embedded DNS TCP: PASS", flush=True)
+          compose=(docker compose --env-file .env.egress -f compose.egress.yaml)
+          # Disposable namespace only: assign owned reserved IPv6 /128s to
+          # loopback so rejection must hit a kernel rule rather than no route.
+          added=()
+          cleanup_ipv6() {
+            for target in "${added[@]}"; do
+              "${compose[@]}" exec -T egress-guard ip -6 addr del "$target/128" dev lo || true
+            done
+          }
+          trap cleanup_ipv6 EXIT
+          for target in fc00::1 fe80::1 2001:db8::1; do
+            "${compose[@]}" exec -T egress-guard ip -6 addr add "$target/128" dev lo
+            added+=("$target")
+          done
+          python3 scripts/guarded_host_acceptance.py --env-file .env.egress --compose-file compose.egress.yaml > guard-report.json
+          cat guard-report.json
+          python3 - <<'PY'
+          import json
+          from pathlib import Path
+          report = json.loads(Path("guard-report.json").read_text())
+          assert report["embedded_docker_dns_udp_tcp"] == "passed"
+          for target in ("::1", "fc00::1", "fe80::1", "2001:db8::1"):
+              assert report["ipv6_probe_details"][target] == "blocked_by_ipv6_reject_counter", target
+          assert report["production_approved"] is False
+          print("PORTABLE_GUARD_DNS_AND_IPV6_KERNEL_COUNTERS_PASS", flush=True)
           PY
+          for target in "${added[@]}"; do
+            "${compose[@]}" exec -T egress-guard ip -6 addr del "$target/128" dev lo
+          done
+          trap - EXIT
 
       - name: Verify real kernel restrictions inside the downloader namespace
         shell: bash
@@ -157,19 +152,6 @@ jobs:
             sudo nsenter --target "$pid" --net ip -6 route get "$address" oif lo
           done
 
-      - name: Reproduce host acceptance using portable WSL/Linux probe
-        shell: bash
-        run: |
-          set -euo pipefail
-          python3 scripts/guarded_host_acceptance.py --env-file .env.egress --compose-file compose.egress.yaml | tee /tmp/guarded-host-report.json
-          python3 - <<'PY'
-          import json
-          with open("/tmp/guarded-host-report.json", encoding="utf-8") as source:
-              report = json.load(source)
-          assert report["ipv6_reserved_probe"] == "blocked_by_ipv6_reject_counters", report["ipv6_probe_details"]
-          print("Controlled IPv6 kernel counter evidence: PASS")
-          PY
-
       - name: Collect diagnostics on failure
         if: failure()
         shell: bash
@@ -182,4 +164,4 @@ jobs:
         shell: bash
         run: |
           docker compose --env-file .env.egress -f compose.egress.yaml down --volumes --remove-orphans || true
-          rm -f .env.egress
+          rm -f .env.egress guard-report.json
