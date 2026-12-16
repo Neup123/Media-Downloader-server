@@ -5,19 +5,9 @@ FROM mcr.microsoft.com/dotnet/sdk:10.0.405 AS manifest-build
 ARG TARGETARCH
 ARG N_M3U8DL_RE_VERSION=v0.6.0-beta
 ARG N_M3U8DL_RE_SOURCE=df70f0b3da0c630bd413bf617e758051f6b64757
-# A moving Ubuntu mirror can publish an index before all packages replicate.
-# Retry the complete signed update/install pair, never reuse a stale index.
-RUN set -eu; \
-    for attempt in 1 2 3; do \
-      rm -rf /var/lib/apt/lists/*; \
-      if apt-get -o Acquire::http::No-Cache=true -o Acquire::https::No-Cache=true --error-on=any update \
-        && apt-get -o Acquire::http::No-Cache=true -o Acquire::https::No-Cache=true install --yes --no-install-recommends git python3 ca-certificates; then \
-        rm -rf /var/lib/apt/lists/*; exit 0; \
-      fi; \
-      [ "$attempt" -lt 3 ] || exit 1; \
-      echo "Manifest SDK package mirror unavailable; refreshing metadata (attempt $attempt/3)" >&2; \
-      sleep "$((attempt * 5))"; \
-    done
+COPY scripts/install_sdk_build_packages.sh /tmp/install_sdk_build_packages.sh
+RUN sh /tmp/install_sdk_build_packages.sh git python3 ca-certificates \
+    && rm /tmp/install_sdk_build_packages.sh
 WORKDIR /upstream
 RUN git init && git remote add origin https://github.com/nilaoda/N_m3u8DL-RE.git \
     && git fetch --depth=1 origin "$N_M3U8DL_RE_SOURCE" \
@@ -43,8 +33,9 @@ FROM mcr.microsoft.com/dotnet/sdk:10.0.405 AS bbdown-build
 ARG TARGETARCH
 ARG BBDOWN_VERSION=1.6.3
 ARG BBDOWN_SOURCE=45622f79cd766e0fc6f5cbd49fcf4960340f35c3
-RUN apt-get update && apt-get install --yes --no-install-recommends git ca-certificates \
-    && rm -rf /var/lib/apt/lists/*
+COPY scripts/install_sdk_build_packages.sh /tmp/install_sdk_build_packages.sh
+RUN sh /tmp/install_sdk_build_packages.sh git ca-certificates \
+    && rm /tmp/install_sdk_build_packages.sh
 WORKDIR /upstream
 RUN git init && git remote add origin https://github.com/nilaoda/BBDown.git \
     && git fetch --depth=1 origin "$BBDOWN_SOURCE" \
