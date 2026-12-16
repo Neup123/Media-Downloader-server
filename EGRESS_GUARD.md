@@ -34,7 +34,10 @@ whose media sources and WebDAV destination are **publicly routable**.
   hostname resolving to a blocked IP, a redirect to that IP, or a late DNS
   rebinding to that IP is rejected independently of engine behavior. The
   [kernel egress CI](.github/workflows/egress-guard-e2e.yml) checks actual
-  downloader namespace connections, including simulated rebinding and a controlled real HTTP 307 redirect to denied\n  private/metadata destinations. The redirect originates from the local\n  downloader health route using a test-only Host header; it needs no external\n  redirect website, credentials, or actual metadata-server access.
+  downloader namespace connections, including simulated rebinding and a controlled real HTTP 307 redirect to denied
+  private/metadata destinations. The redirect originates from the local
+  downloader health route using a test-only Host header; it needs no external
+  redirect website, credentials, or actual metadata-server access.
 - The guard blocks internal Nextcloud WebDAV addresses (Docker bridge, LAN,
   Tailscale private addresses) by design. Use a public HTTPS endpoint or a
   separately designed, tightly scoped authenticated delivery path; **do not
@@ -48,7 +51,8 @@ whose media sources and WebDAV destination are **publicly routable**.
 - No production release approval is implied. Host-level enforcement and
   application-level URL checks are complementary. Remaining work includes
   platform-specific acceptance, end-to-end guarded public downloads,
-  other platform-specific DNS/redirect and engine-specific tests, and review\n  of non-IP exfiltration channels.
+  other platform-specific DNS/redirect and engine-specific tests, and review
+  of non-IP exfiltration channels.
 
 ## Actual WSL/Docker-host acceptance
 
@@ -73,12 +77,21 @@ python3 scripts/guarded_host_acceptance.py --env-file .env \
 
 The script does not create or delete containers, files, credentials, app
 passwords, or destinations. It checks real policy chains inside the guard
-container, probes the actual downloader namespace, and requires the kernel
+container, verifies the default downloader exec process has UID/GID 10001,
+zero inherited/permitted/effective/bounding/ambient capabilities and
+`NoNewPrivs=1`, proves that Docker's embedded resolver answers for the existing
+Compose service alias over both UDP and TCP from the downloader process
+(no external DNS host), and requires the kernel
 `REJECT` counters to advance for DNS-override/metadata, loopback, RFC1918
 10/8 and 192.168/16, and controlled redirect requests. A socket failure alone is not sufficient
 evidence; the output is sanitized JSON without credentials or media URLs.
 IPv6 probes can also fail because no route exists, so the report
-distinguishes that from a verified IPv6 packet counter.
+distinguishes that from a verified IPv6 packet counter. The JSON's explicit
+`acceptance` is `passed` only when every required counter is confirmed and the
+other checks pass (exit 0). An incomplete IPv6 proof still prints the detailed
+JSON with `acceptance: incomplete` (exit 2); other failures print sanitized
+`acceptance: failed` (exit 1). Do not treat a failed socket, incomplete report,
+or exit 2 as acceptance. This host probe never adds IP addresses or routes.
 
 Passing on Linux CI is **not** WSL acceptance. A successful host probe
 still reports `production_approved: false` because authenticated remote
@@ -91,9 +104,17 @@ into issue comments.
 ## CI acceptance
 
 `egress-guard-e2e.yml` builds the guarded Compose stack on an ephemeral
-Linux runner, waits for kernel policy installation, probes the actual
+Linux runner, waits for kernel policy installation, restarts the downloader
+without restarting the guard, then probes the actual
 downloader namespace (not just the sidecar) for blocked private, metadata,
-loopback and IPv6 destinations. It also checks that an actual HTTP redirect\nfrom the local app points at a prohibited IP and that following it fails\ninside the guarded downloader namespace, then removes containers and volumes.
+loopback and IPv6 destinations. The disposable CI namespace temporarily
+assigns fixed reserved IPv6 /128 aliases on loopback, runs the same portable
+probe, requires an explicit complete status, live downloader privilege readback,
+positive embedded DNS and exact IPv6 REJECT counter increases
+for all four IPv6 targets, then removes the aliases. This is a local kernel
+fixture, not an external IPv6 reachability test. It also checks that an actual HTTP redirect
+from the local app points at a prohibited IP and that following it fails
+inside the guarded downloader namespace, then removes containers and volumes.
 
 This is the first concrete deployment boundary for issues #9 and #72;
 keep them open until platform and production acceptance are complete.
@@ -112,7 +133,8 @@ The following are **owner-target gates, not CI achievements**:
 1. On the actual Docker Desktop/WSL/Linux engine, start the opted-in guarded
    stack, record the guard/downloader health, and run the read-only
    `scripts/guarded_host_acceptance.py` probe with the real Compose overlay.
-   Require the sanitized JSON and a clear PASS; do not include tokens or URLs.
+   Require sanitized JSON with `acceptance: passed` and exit 0; do not include
+   tokens or URLs.
 2. From that same running stack, submit a legally authorized public media URL
    through the authenticated gateway and verify that a completed output
    arrives in the authorized user's Nextcloud Files with matching bytes.

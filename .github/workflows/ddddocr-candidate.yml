@@ -5,6 +5,9 @@ on:
       - "Dockerfile.ddddocr-candidate"
       - "scripts/lock_ddddocr_candidate.py"
       - "scripts/smoke_ddddocr_candidate.py"
+      - "scripts/synthetic_ocr_fixture.py"
+      - "app/local_text_ocr.py"
+      - "tests/test_local_text_ocr.py"
       - ".github/workflows/ddddocr-candidate.yml"
   workflow_dispatch:
 permissions:

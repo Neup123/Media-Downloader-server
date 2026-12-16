@@ -144,7 +144,7 @@ async def read_manual_image(*, api_url, api_key, identity, transport=None):
 
 
 async def submit_manual_answer(*, api_url, api_key, identity, task_id, answer, transport=None):
-    """Send only a human-entered response, once; no provider-success claim."""
+    """Send one owner-bound manual/local-text response; no provider-success claim."""
     if type(task_id) is not int or task_id < 0 or not valid_manual_answer(answer):
         raise ValueError("Invalid manual answer")
     result = await _manual_call(api_url, api_key, identity, "answer",

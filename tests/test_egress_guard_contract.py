@@ -83,10 +83,51 @@ def test_guard_ci_requires_positive_embedded_dns_over_both_transports():
     workflow = yaml.safe_load((ROOT / ".github/workflows/egress-guard-e2e.yml").read_text())
     steps = workflow["jobs"]["kernel-egress"]["steps"]
     names = [step.get("name") for step in steps]
-    dns = names.index("Verify embedded Docker DNS over UDP and TCP inside the guarded namespace")
-    assert dns < names.index("Verify real kernel restrictions inside the downloader namespace")
-    assert "127.0.0.11" in steps[dns]["run"]
-    assert "socket.SOCK_DGRAM" in steps[dns]["run"]
-    assert "socket.create_connection" in steps[dns]["run"]
-    assert "answer_count > 0" in steps[dns]["run"]
-    assert steps[dns].get("continue-on-error", False) is False
+    probe = names.index("Reproduce host acceptance using portable WSL/Linux probe")
+    assert probe < names.index("Verify real kernel restrictions inside the downloader namespace")
+    run = steps[probe]["run"]
+    assert "python3 scripts/guarded_host_acceptance.py" in run
+    assert 'report["embedded_docker_dns_udp_tcp"] == "passed"' in run
+    assert steps[probe].get("continue-on-error", False) is False
+    source = (ROOT / "scripts/guarded_host_acceptance.py").read_text()
+    assert "127.0.0.11" in source and "socket.SOCK_DGRAM" in source
+    assert "socket.create_connection" in source
+    assert "answer_count < 1" in source
+    assert "verify_embedded_dns(compose)" in source
+
+
+def test_disposable_ci_proves_ipv6_reject_counters_using_owned_local_aliases():
+    workflow = yaml.safe_load((ROOT / ".github/workflows/egress-guard-e2e.yml").read_text())
+    run = next(step["run"] for step in workflow["jobs"]["kernel-egress"]["steps"]
+               if step.get("name") == "Reproduce host acceptance using portable WSL/Linux probe")
+    assert "fc00::1 fe80::1 2001:db8::1" in run
+    assert 'ip -6 addr add "$target/128" dev lo' in run
+    assert 'ip -6 addr del "$target/128" dev lo' in run
+    assert "trap cleanup_ipv6 EXIT" in run
+    assert '== "blocked_by_ipv6_reject_counter"' in run
+    assert "PORTABLE_GUARD_DNS_AND_IPV6_KERNEL_COUNTERS_PASS" in run
+    # The operator's real-host script remains read-only: only the disposable
+    # CI setup creates temporary routes/addresses.
+    source = (ROOT / "scripts/guarded_host_acceptance.py").read_text()
+    assert "addr add" not in source and "addr del" not in source
+
+
+def test_guard_ci_requires_complete_status_and_live_privilege_readback_after_restart():
+    workflow = yaml.safe_load(
+        (ROOT / ".github/workflows/egress-guard-e2e.yml").read_text()
+    )
+    steps = workflow["jobs"]["kernel-egress"]["steps"]
+    names = [step.get("name") for step in steps]
+    restart = names.index("Restart downloader without changing the guard")
+    probe = names.index("Reproduce host acceptance using portable WSL/Linux probe")
+    assert restart < probe
+    assert 'restart downloader-server' in steps[restart]["run"]
+    assert 'up -d --wait' in steps[restart]["run"]
+    assert 'report["acceptance"] == "passed"' in steps[probe]["run"]
+    assert 'test "$probe_status" -eq 0' in steps[probe]["run"]
+    assert steps[probe]["run"].index("cat guard-report.json") < steps[probe]["run"].index('test "$probe_status" -eq 0')
+    assert 'report["downloader_privilege_boundary"] == "passed"' in steps[probe]["run"]
+    assert steps[probe].get("continue-on-error", False) is False
+    source = (ROOT / "scripts/guarded_host_acceptance.py").read_text()
+    assert "verify_downloader_privilege(compose)" in source
+    assert "CapEff" in source and "CapBnd" in source and "NoNewPrivs" in source

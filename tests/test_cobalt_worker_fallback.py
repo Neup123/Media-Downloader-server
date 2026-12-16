@@ -293,3 +293,78 @@ def test_worker_fallback_with_real_http_tunnel(settings, monkeypatch, local_api)
         assert "synthetic-secret" not in result["log_text"]
     finally:
         db.dispose()
+
+
+@pytest.mark.parametrize("failure", ["redirect", "truncated", "non-media"])
+def test_worker_real_tunnel_failure_retains_original_error(settings, monkeypatch, local_api, failure):
+    """Actual HTTP adapter failure must not publish or misattribute a worker job."""
+    from app.adapters.cobalt_tunnel import run_cobalt_tunnel
+    api = local_api
+    if failure == "redirect":
+        api.code = 302
+    elif failure == "truncated":
+        api.length += 10
+    else:
+        api.mime = "text/html"
+    db, sessions, worker, job_id = prepare(settings)
+    try:
+        acquire, release, _, delivered = doubles(monkeypatch, worker)
+        monkeypatch.setattr("app.worker.run_cobalt_tunnel", run_cobalt_tunnel)
+        worker.settings = replace(worker.settings, cobalt_api_url=api.base)
+        asyncio.run(worker._execute(job_id))
+        result = get_job(sessions, job_id)
+        assert result["status"] == "failed"
+        assert result["output_engine"] is None
+        assert PRIMARY in result["log_text"]
+        assert "synthetic-secret" not in result["log_text"]
+        assert api.requests == [("POST", "/"), ("GET", "/tunnel?id=synthetic-secret")]
+        acquire.assert_awaited_once_with("cobalt", job_id)
+        release.assert_awaited_once_with("cobalt", job_id)
+        delivered.assert_not_awaited()
+        workdir = settings.data_dir / "jobs" / job_id
+        assert not load_completed_files(workdir)
+        assert not (workdir / "media.mp4").exists()
+        assert not (workdir / "media.mp4.part").exists()
+    finally:
+        db.dispose()
+
+
+@pytest.mark.parametrize("second_failure", [False, True])
+def test_worker_real_carousel_is_atomic(settings, monkeypatch, local_api, second_failure):
+    """Join the existing picker fixture to actual worker delivery and rollback."""
+    from app.adapters.cobalt_tunnel import run_cobalt_tunnel
+    from test_cobalt_tunnel import set_carousel, INSTAGRAM_POST
+
+    set_carousel(local_api)
+    if second_failure:
+        local_api.item_responses["/tunnel?id=video"] = (200, "text/html")
+    db, sessions, worker, job_id = prepare(settings, url=INSTAGRAM_POST)
+    try:
+        acquire, release, _, delivered = doubles(monkeypatch, worker)
+        monkeypatch.setattr("app.worker.run_cobalt_tunnel", run_cobalt_tunnel)
+        worker.settings = replace(worker.settings, cobalt_api_url=local_api.base)
+        asyncio.run(worker._execute(job_id))
+        result = get_job(sessions, job_id)
+        workdir = settings.data_dir / "jobs" / job_id
+        files = [workdir / "instagram_item_01.jpg", workdir / "instagram_item_02.mp4"]
+        assert local_api.requests == [("POST", "/"), ("GET", "/tunnel?id=photo"),
+                                      ("GET", "/tunnel?id=video")]
+        acquire.assert_awaited_once_with("cobalt", job_id)
+        release.assert_awaited_once_with("cobalt", job_id)
+        if second_failure:
+            assert result["status"] == "failed"
+            assert result["output_engine"] is None
+            assert PRIMARY in result["log_text"]
+            assert not load_completed_files(workdir)
+            assert all(not path.exists() for path in files)
+            assert not list(workdir.glob("*.part"))
+            delivered.assert_not_awaited()
+        else:
+            assert result["status"] == "completed", result["error"]
+            assert result["output_engine"] == "cobalt"
+            assert load_completed_files(workdir) == files
+            assert all(path.read_bytes() == b"synthetic fixture bytes" for path in files)
+            delivered.assert_awaited_once()
+            assert delivered.await_args.args[0] == files
+    finally:
+        db.dispose()
