@@ -7,6 +7,9 @@ from urllib.parse import urlsplit
 
 from pyload.plugins.downloaders.DefaultPlugin import DefaultPlugin
 
+FIXTURE_IMAGE_BASE64 = "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+aA3sAAAAASUVORK5CYII="
+FIXTURE_EXPECTED_ANSWER = "fixture-manual-answer"
+
 
 class FixtureManualDownload(DefaultPlugin):
     __name__ = "FixtureManualDownload"
@@ -31,8 +34,8 @@ class FixtureManualDownload(DefaultPlugin):
         # Immediate challenge: do not wait for the worker's first queue poll.
         # The real trusted gateway must already have attached in the collector.
         assert self.pyload.is_client_connected(), "Manual client was not attached before queueing"
-        image = base64.b64decode("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+aA3sAAAAASUVORK5CYII=")
+        image = base64.b64decode(FIXTURE_IMAGE_BASE64)
         answer = self.captcha.decrypt_image(image, "png", "textual", False, 60)
-        if answer != "fixture-manual-answer":
+        if answer != FIXTURE_EXPECTED_ANSWER:
             self.fail("Synthetic fixture answer did not match")
         super().process(pyfile)
