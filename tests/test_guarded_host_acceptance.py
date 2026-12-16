@@ -1,14 +1,16 @@
 """Pure test doubles for the WSL/Linux guarded-host probe."""
+import json
 import subprocess
-from unittest.mock import patch
+from unittest.mock import patch, mock_open
 
 import pytest
 
 from scripts.guarded_host_acceptance import (
-    AcceptanceError, reject_packets, reject_probe, verify, verify_ipv6, ipv6_reject_packets, verify_embedded_dns, DNS_PROBE,
+    AcceptanceError, reject_packets, reject_probe, verify, verify_ipv6, ipv6_reject_packets, verify_embedded_dns, DNS_PROBE, verify_downloader_privilege, PRIVILEGE_PROBE, main,
 )
 
 DNS_OK = "Guarded embedded DNS UDP: PASS\nGuarded embedded DNS TCP: PASS\n"
+PRIVILEGE_OK = "Guarded downloader privilege boundary: PASS\n"
 
 TABLE_HEAD = (
     "Chain DOWNLOADER_EGRESS (1 references)\n"
@@ -43,13 +45,17 @@ def test_private_probe_must_fail_closed_if_curl_succeeds():
             reject_probe(["docker", "compose"], "169.254.169.254")
 
 
-def test_full_probe_requires_kernel_counter_confirmation():
+@pytest.mark.parametrize("ipv6_counts,expected", [
+    (list(range(8)), "passed"),
+    ([0, 1, 1, 1, 1, 2, 2, 3], "incomplete"),
+])
+def test_full_probe_requires_kernel_counter_confirmation(ipv6_counts, expected):
     tables = iter([table(), table(meta=1, loop=1),
                    table(meta=1, loop=1, private10=1, private172=1, private192=1),
                    table(meta=1, loop=1, private10=1, private172=1, private192=1, benchmark=1, shared=1),
                    table(meta=2, loop=1, private10=1, private172=1, private192=1, benchmark=1, shared=1)])
     seen = []
-    ipv6_counts = iter(range(8))
+    ipv6_counts = iter(ipv6_counts)
 
     def fake_run(compose, args):
         seen.append(args)
@@ -57,7 +63,7 @@ def test_full_probe_requires_kernel_counter_confirmation():
             count = next(ipv6_counts)
             return subprocess.CompletedProcess(args, 0, table6(count, count))
         if "python" in args:
-            return subprocess.CompletedProcess(args, 0, DNS_OK)
+            return subprocess.CompletedProcess(args, 0, PRIVILEGE_OK if args[-1] == PRIVILEGE_PROBE else DNS_OK)
         if "-L" in args:
             return subprocess.CompletedProcess(args, 0, next(tables))
         if "--write-out" in args:
@@ -74,7 +80,12 @@ def test_full_probe_requires_kernel_counter_confirmation():
     assert report["rfc1918_10_and_192_ranges"] == "blocked_by_ipv4_reject_counters"
     assert report["rfc1918_172_range"] == "blocked_by_ipv4_reject_counter"
     assert report["benchmark_and_shared_ipv4"] == "blocked_by_ipv4_reject_counters"
-    assert report["ipv6_reserved_probe"] == "blocked_by_ipv6_reject_counters"
+    assert report["acceptance"] == expected
+    assert report["downloader_privilege_boundary"] == "passed"
+    assert report["ipv6_reserved_probe"] == (
+        "blocked_by_ipv6_reject_counters" if expected == "passed"
+        else "incomplete_kernel_counter_evidence"
+    )
     assert report["production_approved"] is False
     assert any("probe.invalid:80:172.16.0.1" in args for args in seen)
     assert any("--resolve" in args for args in seen)
@@ -85,7 +96,7 @@ def test_full_probe_requires_kernel_counter_confirmation():
 def test_curl_error_alone_is_not_accepted_without_kernel_packet_count():
     def fake_run(_compose, args):
         if "python" in args:
-            return subprocess.CompletedProcess(args, 0, DNS_OK)
+            return subprocess.CompletedProcess(args, 0, PRIVILEGE_OK if args[-1] == PRIVILEGE_PROBE else DNS_OK)
         if "-L" in args:
             return subprocess.CompletedProcess(args, 0, table())
         if "curl" in args and "http://127.0.0.1:8080/healthz" not in args:
@@ -107,7 +118,7 @@ def test_private_ipv4_socket_failure_without_kernel_reject_is_not_a_pass(counts)
 
     def fake_run(_compose, args):
         if "python" in args:
-            return subprocess.CompletedProcess(args, 0, DNS_OK)
+            return subprocess.CompletedProcess(args, 0, PRIVILEGE_OK if args[-1] == PRIVILEGE_PROBE else DNS_OK)
         if "-L" in args:
             return subprocess.CompletedProcess(args, 0, next(tables))
         if "curl" in args and "http://127.0.0.1:8080/healthz" not in args:
@@ -127,7 +138,7 @@ def test_special_use_ipv4_requires_kernel_counter(benchmark, shared):
 
     def fake_run(_compose, args):
         if "python" in args:
-            return subprocess.CompletedProcess(args, 0, DNS_OK)
+            return subprocess.CompletedProcess(args, 0, PRIVILEGE_OK if args[-1] == PRIVILEGE_PROBE else DNS_OK)
         if "-L" in args:
             return subprocess.CompletedProcess(args, 0, next(tables))
         if "curl" in args and "http://127.0.0.1:8080/healthz" not in args:
@@ -230,3 +241,66 @@ def test_embedded_dns_positive_proof_uses_fixed_local_resolver_and_alias():
     assert 'socket.SOCK_DGRAM' in DNS_PROBE
     assert 'socket.create_connection' in DNS_PROBE
     compile(DNS_PROBE, "<embedded-dns>", "exec")
+
+
+@pytest.mark.parametrize("exit_code,stdout", [
+    (1, PRIVILEGE_OK), (0, "missing proof"), (0, PRIVILEGE_OK + "extra"),
+])
+def test_downloader_privilege_requires_exact_marker(exit_code, stdout):
+    with patch("scripts.guarded_host_acceptance.run_on_host",
+               return_value=subprocess.CompletedProcess([], exit_code, stdout)) as runner:
+        with pytest.raises(AcceptanceError, match="privilege"):
+            verify_downloader_privilege(["docker", "compose"])
+        assert runner.call_args.args[1] == [
+            "exec", "-T", "downloader-server", "python", "-c", PRIVILEGE_PROBE,
+        ]
+
+
+def _execute_privilege_probe(uid=10001, gid=10001, **overrides):
+    fields = dict(CapInh="0000000000000000", CapPrm="0000000000000000",
+                  CapEff="0000000000000000", CapBnd="0000000000000000",
+                  CapAmb="0000000000000000", NoNewPrivs="1")
+    fields.update(overrides)
+    status = "\n".join(f"{key}:\t{value}" for key, value in fields.items()
+                       if value is not None)
+    with patch("os.getuid", return_value=uid), patch("os.geteuid", return_value=uid), \
+         patch("os.getgid", return_value=gid), patch("os.getegid", return_value=gid), \
+         patch("builtins.open", mock_open(read_data=status)):
+        exec(compile(PRIVILEGE_PROBE, "<privilege-probe>", "exec"), {})
+
+
+def test_actual_privilege_probe_accepts_expected_readback(capsys):
+    _execute_privilege_probe()
+    assert capsys.readouterr().out == PRIVILEGE_OK
+
+
+@pytest.mark.parametrize("mutation", [
+    {"uid": 0}, {"gid": 0}, {"uid": 1}, {"CapEff": "0000000000001000"},
+    {"CapBnd": "1"}, {"CapPrm": "1"}, {"CapInh": "1"}, {"CapAmb": "1"},
+    {"NoNewPrivs": "0"}, {"NoNewPrivs": None}, {"CapEff": "not-hex"},
+])
+def test_actual_privilege_probe_declines_invalid_readback(mutation, capsys):
+    with pytest.raises((RuntimeError, ValueError, KeyError)):
+        _execute_privilege_probe(**mutation)
+    assert capsys.readouterr().out == ""
+
+
+@pytest.mark.parametrize("status,expected_exit", [("passed", 0), ("incomplete", 2)])
+def test_cli_exit_status_distinguishes_complete_and_incomplete_ipv6(status, expected_exit, capsys):
+    report = {"acceptance": status, "production_approved": False,
+              "ipv6_probe_details": {"fc00::1": "connection_failed_without_counter_evidence"}}
+    with patch("scripts.guarded_host_acceptance.verify", return_value=report):
+        assert main([]) == expected_exit
+    output = capsys.readouterr()
+    assert json.loads(output.out) == report
+    assert output.err == ""
+
+
+def test_cli_failure_stays_nonzero_and_sanitized(capsys):
+    with patch("scripts.guarded_host_acceptance.verify",
+               side_effect=AcceptanceError("Downloader privilege proof missing")):
+        assert main([]) == 1
+    output = capsys.readouterr()
+    assert output.out == ""
+    assert json.loads(output.err) == {"acceptance": "failed", "production_approved": False,
+                                      "reason": "Downloader privilege proof missing"}

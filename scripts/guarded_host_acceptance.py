@@ -103,6 +103,32 @@ def require_ok(compose: list[str], args: list[str], label: str) -> str:
     return result.stdout.strip()
 
 
+# Read kernel process credentials inside the default downloader exec context,
+# not the privileged guard. The image's fixed downloader UID/GID is 10001.
+PRIVILEGE_PROBE = r"""
+import os
+
+if (os.getuid(), os.geteuid(), os.getgid(), os.getegid()) != (10001,) * 4:
+    raise RuntimeError("Unexpected downloader UID/GID")
+with open("/proc/self/status", encoding="ascii") as status:
+    fields = dict(line.split(":", 1) for line in status if ":" in line)
+for field in ("CapInh", "CapPrm", "CapEff", "CapBnd", "CapAmb"):
+    if int(fields[field].strip(), 16) != 0:
+        raise RuntimeError("Unexpected downloader capability")
+if fields["NoNewPrivs"].strip() != "1":
+    raise RuntimeError("Missing no-new-privileges")
+print("Guarded downloader privilege boundary: PASS", flush=True)
+"""
+
+
+def verify_downloader_privilege(compose: list[str]) -> None:
+    result = require_ok(compose, [
+        "exec", "-T", "downloader-server", "python", "-c", PRIVILEGE_PROBE,
+    ], "Downloader privilege boundary")
+    if result != "Guarded downloader privilege boundary: PASS":
+        raise AcceptanceError("Downloader privilege proof missing")
+
+
 # Execute inside the unprivileged downloader namespace, not on the host or
 # guard. Only query Docker's embedded resolver for the existing Compose alias.
 # No DNS server, dependency or public lookup is introduced.
@@ -196,6 +222,7 @@ def verify(compose: list[str]) -> dict[str, object]:
         "http://127.0.0.1:8080/healthz",
     ], "Core health inside guarded namespace")
 
+    verify_downloader_privilege(compose)
     verify_embedded_dns(compose)
 
     table_command = [
@@ -257,9 +284,14 @@ def verify(compose: list[str]) -> dict[str, object]:
         raise AcceptanceError("Redirect did not reach the kernel REJECT policy")
 
     ipv6_results = verify_ipv6(compose)
+    ipv6_complete = all(
+        result == "blocked_by_ipv6_reject_counter" for result in ipv6_results.values()
+    )
 
     return {
+        "acceptance": "passed" if ipv6_complete else "incomplete",
         "guarded_namespace_health": "passed",
+        "downloader_privilege_boundary": "passed",
         "embedded_docker_dns_udp_tcp": "passed",
         "ipv4_and_ipv6_chains": "present",
         "private_dns_override": "blocked_by_ipv4_reject_counter",
@@ -269,9 +301,8 @@ def verify(compose: list[str]) -> dict[str, object]:
         "metadata_destination": "blocked_by_ipv4_reject_counter",
         "loopback_destination": "blocked_by_ipv4_reject_counter",
         "actual_http_redirect": "blocked_by_ipv4_reject_counter",
-        "ipv6_reserved_probe": ("blocked_by_ipv6_reject_counters" if all(
-            result == "blocked_by_ipv6_reject_counter" for result in ipv6_results.values()
-        ) else "incomplete_kernel_counter_evidence"),
+        "ipv6_reserved_probe": ("blocked_by_ipv6_reject_counters" if ipv6_complete
+                                else "incomplete_kernel_counter_evidence"),
         "ipv6_probe_details": ipv6_results,
         "production_approved": False,
         "note": "This verifies the current host kernel policy, not end-to-end WebDAV, every public engine, or remote Nextcloud.",
@@ -292,7 +323,8 @@ def main(argv: list[str] | None = None) -> int:
     for file in files:
         compose += ["-f", file]
     try:
-        print(json.dumps(verify(compose), sort_keys=True, indent=2))
+        report = verify(compose)
+        print(json.dumps(report, sort_keys=True, indent=2))
     except (AcceptanceError, OSError, subprocess.TimeoutExpired) as exc:
         # Only the failure class, never any Docker subprocess stdout/stderr.
         print(json.dumps({
@@ -300,7 +332,9 @@ def main(argv: list[str] | None = None) -> int:
             "reason": str(exc) if isinstance(exc, AcceptanceError) else type(exc).__name__,
         }, sort_keys=True), file=sys.stderr)
         return 1
-    return 0
+    # A missing route is not proof of kernel enforcement. Keep the detailed
+    # JSON for diagnosis, but never let incomplete evidence exit successfully.
+    return 0 if report["acceptance"] == "passed" else 2
 
 
 if __name__ == "__main__":

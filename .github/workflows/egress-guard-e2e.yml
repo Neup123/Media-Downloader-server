@@ -51,6 +51,14 @@ jobs:
           docker compose --env-file .env.egress -f compose.egress.yaml config --quiet
           docker compose --env-file .env.egress -f compose.egress.yaml up -d --build --wait
 
+      - name: Restart downloader without changing the guard
+        shell: bash
+        run: |
+          set -euo pipefail
+          compose=(docker compose --env-file .env.egress -f compose.egress.yaml)
+          "${compose[@]}" restart downloader-server
+          "${compose[@]}" up -d --wait
+
       - name: Reproduce host acceptance using portable WSL/Linux probe
         shell: bash
         run: |
@@ -69,12 +77,16 @@ jobs:
             "${compose[@]}" exec -T egress-guard ip -6 addr add "$target/128" dev lo
             added+=("$target")
           done
-          python3 scripts/guarded_host_acceptance.py --env-file .env.egress --compose-file compose.egress.yaml > guard-report.json
+          probe_status=0
+          python3 scripts/guarded_host_acceptance.py --env-file .env.egress --compose-file compose.egress.yaml > guard-report.json || probe_status=$?
           cat guard-report.json
+          test "$probe_status" -eq 0
           python3 - <<'PY'
           import json
           from pathlib import Path
           report = json.loads(Path("guard-report.json").read_text())
+          assert report["acceptance"] == "passed"
+          assert report["downloader_privilege_boundary"] == "passed"
           assert report["embedded_docker_dns_udp_tcp"] == "passed"
           for target in ("::1", "fc00::1", "fe80::1", "2001:db8::1"):
               assert report["ipv6_probe_details"][target] == "blocked_by_ipv6_reject_counter", target
@@ -136,21 +148,6 @@ jobs:
           "${compose[@]}" exec -T egress-guard iptables -w -C OUTPUT -j DOWNLOADER_EGRESS
           "${compose[@]}" exec -T egress-guard ip6tables -w -C OUTPUT -j DOWNLOADER_EGRESS
           echo "Downloader namespace private/metadata/IPv6 egress rejection: PASS"
-
-      - name: Install local-only IPv6 probe addresses in disposable namespace
-        shell: bash
-        run: |
-          set -euo pipefail
-          compose=(docker compose --env-file .env.egress -f compose.egress.yaml)
-          guard=$("${compose[@]}" ps -q egress-guard)
-          pid=$(docker inspect --format '{{.State.Pid}}' "$guard")
-          test "$pid" -gt 1
-          # Local /128 addresses ensure routing reaches OUTPUT without sending
-          # any packet outside this disposable namespace. Do not alter rules.
-          for address in fc00::1 fe80::1 2001:db8::1; do
-            sudo nsenter --target "$pid" --net ip -6 addr add "$address/128" dev lo nodad
-            sudo nsenter --target "$pid" --net ip -6 route get "$address" oif lo
-          done
 
       - name: Collect diagnostics on failure
         if: failure()

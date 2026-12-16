@@ -110,3 +110,24 @@ def test_disposable_ci_proves_ipv6_reject_counters_using_owned_local_aliases():
     # CI setup creates temporary routes/addresses.
     source = (ROOT / "scripts/guarded_host_acceptance.py").read_text()
     assert "addr add" not in source and "addr del" not in source
+
+
+def test_guard_ci_requires_complete_status_and_live_privilege_readback_after_restart():
+    workflow = yaml.safe_load(
+        (ROOT / ".github/workflows/egress-guard-e2e.yml").read_text()
+    )
+    steps = workflow["jobs"]["kernel-egress"]["steps"]
+    names = [step.get("name") for step in steps]
+    restart = names.index("Restart downloader without changing the guard")
+    probe = names.index("Reproduce host acceptance using portable WSL/Linux probe")
+    assert restart < probe
+    assert 'restart downloader-server' in steps[restart]["run"]
+    assert 'up -d --wait' in steps[restart]["run"]
+    assert 'report["acceptance"] == "passed"' in steps[probe]["run"]
+    assert 'test "$probe_status" -eq 0' in steps[probe]["run"]
+    assert steps[probe]["run"].index("cat guard-report.json") < steps[probe]["run"].index('test "$probe_status" -eq 0')
+    assert 'report["downloader_privilege_boundary"] == "passed"' in steps[probe]["run"]
+    assert steps[probe].get("continue-on-error", False) is False
+    source = (ROOT / "scripts/guarded_host_acceptance.py").read_text()
+    assert "verify_downloader_privilege(compose)" in source
+    assert "CapEff" in source and "CapBnd" in source and "NoNewPrivs" in source
