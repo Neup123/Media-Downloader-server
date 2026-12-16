@@ -808,3 +808,134 @@ def test_private_preview_exclusive_cleanup_and_no_job_identity(client, settings,
         finally:
             await manager.close()
     asyncio.run(run())
+
+
+@pytest.mark.parametrize("prediction", ["AB12", None])
+def test_local_text_attempt_is_bound_once_and_preserves_manual_fallback(client, settings, monkeypatch, prediction):
+    from types import SimpleNamespace
+    monkeypatch.setattr("app.engine_gate.pyload_isolated_worker_allowed", lambda _: True)
+    calls, inferred = [], []
+    task = {"task_id": 41, "image_mime": "image/png", "image_base64": "synthetic",
+            "seconds_remaining": 60}
+
+    async def read(**kwargs):
+        return dict(task)
+
+    async def answer(**kwargs):
+        calls.append(kwargs)
+        return True
+
+    def recognize(encoded, mime):
+        inferred.append((encoded, mime))
+        return prediction
+
+    monkeypatch.setattr("app.adapters.pyload_candidate.read_manual_image", read)
+    monkeypatch.setattr("app.adapters.pyload_candidate.submit_manual_answer", answer)
+    monkeypatch.setattr("app.local_text_ocr.recognize_local_text", recognize)
+
+    async def run():
+        manager = BackgroundServices(client.app.state.session_factory, replace(settings, pyload_api_key="pl_fixture_only"))
+        with manager.sessions() as session:
+            session.add(EngineSetting(engine="pyload", settings={"mode": "always"}))
+            job = Job(engine="pyload", url="https://example.org/fixture", status="starting", owner_id="alice")
+            session.add(job)
+            session.commit()
+            job_id = job.id
+        service = manager.services["pyload"]
+        service.transition(ServiceState.STARTING)
+        service.transition(ServiceState.RUNNING)
+        service.process = SimpleNamespace(returncode=None)
+        service.users.add(job_id)
+        identity = (7, 9, "core-" + "a" * 32)
+        await manager.bind_pyload_package(job_id, identity)
+        assert await manager.pyload_wait_deadline(job_id, "bob") is None
+        assert not inferred and not calls
+        deadline = await manager.pyload_wait_deadline(job_id, "alice")
+        assert len(inferred) == 1
+        if prediction:
+            assert deadline is None
+            assert len(calls) == 1 and calls[0]["answer"] == prediction
+            assert calls[0]["identity"] == identity and calls[0]["task_id"] == 41
+            assert await manager.read_pyload_manual_task(job_id, "alice") is None
+        else:
+            assert deadline is not None and not calls
+            view = await manager.read_pyload_manual_task(job_id, "alice")
+            assert view is not None
+            assert await manager.pyload_wait_deadline(job_id, "alice") is not None
+            assert len(inferred) == 1
+            assert await manager.answer_pyload_manual_task(job_id, "alice", view["verification_id"], "human")
+            assert calls[-1]["answer"] == "human"
+        task["task_id"] = 42
+        assert await manager.pyload_wait_deadline(job_id, "alice") is not None
+        assert len(inferred) == 1 and len(calls) == 1
+        await manager.bind_pyload_package(job_id, None)
+        service.process = None
+        await manager.close()
+
+    asyncio.run(run())
+
+
+def test_reconcile_rechecks_mode_after_waiting_for_service_lock(client, settings, monkeypatch):
+    async def run():
+        manager, _ = setup_service(client, settings, mode="always")
+        service = manager.services["cobalt"]
+        starts = []
+
+        async def record_start(name):
+            starts.append(name)
+
+        monkeypatch.setattr(manager, "_start", record_start)
+        await service.lock.acquire()
+        try:
+            task = asyncio.create_task(manager.reconcile())
+            await asyncio.sleep(0)
+            assert not task.done()
+            set_mode(manager, "on-demand")
+        finally:
+            service.lock.release()
+        try:
+            await asyncio.wait_for(task, 5)
+            assert starts == []
+            assert service.process is None
+        finally:
+            await manager.close()
+
+    asyncio.run(run())
+
+
+def test_reconcile_retries_retained_process_after_off_stop_failure(client, settings, monkeypatch):
+    async def run():
+        manager, ids = setup_service(client, settings)
+        service = manager.services["cobalt"]
+        original = manager._stop
+        attempts = []
+
+        async def fail_once(name, job_id=None):
+            if name == "cobalt":
+                attempts.append(name)
+                if len(attempts) == 1:
+                    service.error = "Service stop failed: fixture"
+                    return
+            await original(name, job_id)
+
+        try:
+            await manager.acquire("cobalt", ids[0])
+            child = service.process
+            monkeypatch.setattr(manager, "_stop", fail_once)
+            await manager.save_mode("cobalt", {"mode": "off"})
+            assert service.process is child
+            assert child.returncode is None
+            await manager.reconcile()
+            assert attempts == ["cobalt", "cobalt"]
+            assert child.returncode is not None
+            assert service.process is None
+            assert not service.users
+            assert not service.logs
+            assert manager.mode("cobalt") == "off"
+            await manager.reconcile()
+            assert len(attempts) == 2
+        finally:
+            await manager.close()
+
+    asyncio.run(run())
+
