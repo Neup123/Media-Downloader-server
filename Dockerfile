@@ -116,6 +116,8 @@ COPY requirements.txt ./requirements.txt
 RUN pip install --no-cache-dir --upgrade pip \
     && pip install --no-cache-dir -r requirements.txt
 COPY app/ ./app/
+# Disposable Coolify QA only: execute the exact candidate's read-only probes.
+COPY scripts/guarded_host_acceptance.py /app/guarded_host_acceptance.py
 COPY VERSION ./VERSION
 COPY openapi.yaml ./openapi.yaml
 COPY --from=web-build /web/dist ./web/dist
