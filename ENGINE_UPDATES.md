@@ -84,6 +84,11 @@ review have been demonstrated. A green candidate may still be reviewed and merge
 manually after independent approval. This makes source promotion to `main` a
 *development milestone*, not a production-release declaration.
 
+An approved release candidate reserves its intended version in VERSION,
+OpenAPI and the web package metadata before the build and WebDAV checks.
+Publication uses that tested version and compares the candidate image's
+VERSION file to the accepted source before applying OCI metadata.
+
 ## Safe GitHub Actions red/green rehearsal
 
 The weekly `pinned-engine-updates.yml` workflow also exposes a **manual-only**

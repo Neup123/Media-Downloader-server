@@ -93,7 +93,10 @@ def test_engine_candidate_acceptance_precedes_permission_gated_pr_creation():
     assert patch < policy < python < image < webdav < pr < diagnostics
     patch_step = steps[patch]
     assert "inputs.rehearsal_only != true" in patch_step["if"]
-    assert "git diff -- requirements.txt Dockerfile > engine-candidate.patch" in patch_step["run"]
+    assert (
+        "git diff -- requirements.txt Dockerfile VERSION openapi.yaml web/package.json "
+        "web/package-lock.json > engine-candidate.patch"
+    ) in patch_step["run"]
     assert "test -s engine-candidate.patch" in patch_step["run"]
 
     candidate = steps[pr]

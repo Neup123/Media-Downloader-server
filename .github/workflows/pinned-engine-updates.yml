@@ -89,12 +89,19 @@ jobs:
           fi
 
           } 2>&1 | tee engine-update-detect-gate.log
+      - name: Stage the next stable version before accepting an approved release candidate
+        if: steps.detect.outputs.changed == 'true' && github.ref == 'refs/heads/main' && inputs.rehearsal_only != true && (inputs.demonstration == '' || inputs.demonstration == 'none') && vars.DOWNLOADER_AUTOMATED_RELEASES_APPROVED == 'true'
+        shell: bash
+        run: |
+          set -euo pipefail
+          gh release list --exclude-drafts --exclude-pre-releases --limit 100 \
+            --json tagName --jq '.[].tagName' | python -m scripts.stage_patch_release
       - name: Preserve exact proposed pin patch before acceptance
         if: steps.detect.outputs.changed == 'true' && inputs.rehearsal_only != true
         shell: bash
         run: |
           set -euo pipefail
-          git diff -- requirements.txt Dockerfile > engine-candidate.patch
+          git diff -- requirements.txt Dockerfile VERSION openapi.yaml web/package.json web/package-lock.json > engine-candidate.patch
           test -s engine-candidate.patch
           git rev-parse HEAD > engine-candidate-source.txt
       - name: Require a real smoke test and reviewed source provenance for every updated engine
@@ -215,7 +222,7 @@ jobs:
           git switch -c "$branch"
           git config user.name "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
-          git add requirements.txt Dockerfile
+          git add requirements.txt Dockerfile VERSION openapi.yaml web/package.json web/package-lock.json
           git commit -m "chore: propose pinned engine version updates"
           # The accepted requirements and Dockerfile must be byte-identical to
           # the candidate commit. Do not allow a red/modified worktree through.
@@ -274,7 +281,7 @@ jobs:
       # leave green candidates as reviewable PRs instead of publishing releases.
       # An absent repository variable fails CLOSED.
       - name: Dispatch and await independent required candidate CI
-        if: success() && steps.detect.outputs.changed == 'true' && inputs.rehearsal_only != true && (inputs.demonstration == '' || inputs.demonstration == 'none') && vars.DOWNLOADER_AUTOMATED_RELEASES_APPROVED == 'true'
+        if: success() && github.ref == 'refs/heads/main' && steps.detect.outputs.changed == 'true' && inputs.rehearsal_only != true && (inputs.demonstration == '' || inputs.demonstration == 'none') && vars.DOWNLOADER_AUTOMATED_RELEASES_APPROVED == 'true'
         shell: bash
         env:
           CANDIDATE_BRANCH: ${{ steps.open_pr.outputs.branch }}
@@ -324,7 +331,7 @@ jobs:
 
       - name: Merge green candidate (normal branch protection still applies)
         id: promote
-        if: success() && steps.detect.outputs.changed == 'true' && inputs.rehearsal_only != true && (inputs.demonstration == '' || inputs.demonstration == 'none') && vars.DOWNLOADER_AUTOMATED_RELEASES_APPROVED == 'true'
+        if: success() && github.ref == 'refs/heads/main' && steps.detect.outputs.changed == 'true' && inputs.rehearsal_only != true && (inputs.demonstration == '' || inputs.demonstration == 'none') && vars.DOWNLOADER_AUTOMATED_RELEASES_APPROVED == 'true'
         shell: bash
         run: |
           set -euo pipefail
@@ -373,17 +380,14 @@ jobs:
 
           } 2>&1 | tee engine-update-promote-gate.log
       - name: Cut a patch release from the tested merged main
-        if: success() && steps.detect.outputs.changed == 'true' && inputs.rehearsal_only != true && (inputs.demonstration == '' || inputs.demonstration == 'none') && vars.DOWNLOADER_AUTOMATED_RELEASES_APPROVED == 'true'
+        if: success() && github.ref == 'refs/heads/main' && steps.detect.outputs.changed == 'true' && inputs.rehearsal_only != true && (inputs.demonstration == '' || inputs.demonstration == 'none') && vars.DOWNLOADER_AUTOMATED_RELEASES_APPROVED == 'true'
         shell: bash
         run: |
           set -euo pipefail
           {
-          tag=$(gh release list --limit 100 --json tagName --jq '.[].tagName' | python -c '
-          import re,sys
-          versions=[tuple(map(int,m.groups())) for line in sys.stdin for m in [re.fullmatch(r"v(\d+)\.(\d+)\.(\d+)", line.strip())] if m]
-          major,minor,patch=max(versions, default=(0,1,0))
-          print(f"v{major}.{minor}.{patch+1}")
-          ')
+          version="$(cat VERSION)"
+          [[ "$version" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]
+          tag="v$version"
           python - <<'PY'
           from pathlib import Path
           import json
@@ -418,8 +422,8 @@ jobs:
           git diff --exit-code "$candidate_sha" "$merged_sha" --
           test "$(docker image inspect --format '{{.Id}}' downloader-server:engine-candidate)" = "$ACCEPTED_CANDIDATE_IMAGE_ID"
           IMAGE=ghcr.io/neup123/media-downloader-server
-          version=$(printf '%s' "$tag" | sed 's/^v//')
-          [[ "$version" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]
+          test "$(cat VERSION)" = "$version"
+          docker run --rm --network none --entrypoint cat downloader-server:engine-candidate /app/VERSION | cmp - VERSION
           printf '%s' "$GH_TOKEN" | docker login ghcr.io -u "$GITHUB_ACTOR" --password-stdin
           if registry_error=$(docker manifest inspect "$IMAGE:$version" 2>&1 >/dev/null); then
             echo "::error::Versioned GHCR image exists; refusing to overwrite it"
