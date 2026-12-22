@@ -869,6 +869,16 @@ class BackgroundServices:
         # Captcha jobs retain their lease across worker invocations. Release
         # only when cancelled/terminal; queued captcha resumes reuse the lease.
         for name, service in self.services.items():
+            # Off remains authoritative even if a previous stop failed or
+            # an interrupted administrative request left a process behind.
+            if self.mode(name) == ServiceMode.OFF:
+                async with service.lock:
+                    if self.mode(name) == ServiceMode.OFF and service.process is not None:
+                        if time.monotonic() >= service.retry_after:
+                            service.retry_after = time.monotonic() + 5
+                            await self._apply_locked(name)
+                    if self.mode(name) == ServiceMode.OFF:
+                        continue
             for job_id in list(service.users):
                 with self.sessions() as session:
                     job = session.get(Job, job_id)
@@ -892,7 +902,13 @@ class BackgroundServices:
                     and time.monotonic() >= service.retry_after):
                 async with service.lock:
                     try:
-                        if name != "cobalt" or service.cobalt_private is None:
+                        # Mode or leases may have changed while waiting for the lock.
+                        mode = self.mode(name)
+                        if (not self.closed and mode != ServiceMode.OFF
+                                and (mode == ServiceMode.ALWAYS or service.users)
+                                and (not service.process or service.process.returncode is not None)
+                                and time.monotonic() >= service.retry_after
+                                and (name != "cobalt" or service.cobalt_private is None)):
                             await self._start(name)
                     except RuntimeError:
                         pass  # Specific error already retained in live state/logs.

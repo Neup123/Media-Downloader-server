@@ -36,7 +36,21 @@ class NativeServiceControl:
                 assert view.status_code == 200
                 assert view.json()["settings"] == {"mode": "off"}
                 assert view.json()["state"] == "stopped"
+            # Exercise the actual scheduler reconciliation and fallback lease
+            # entry point while Off, not merely the settings readback.
+            await self.manager.reconcile()
+            for name, service in self.manager.services.items():
+                try:
+                    await self.manager.acquire(name, -1)
+                except RuntimeError as exc:
+                    assert str(exc) == f"{name} service is off"
+                else:
+                    raise AssertionError(f"Off service accepted a lease: {name}")
+                assert -1 not in service.users and -1 not in service.logs
+                assert service.process is None
+            await self.manager.reconcile()
             assert all(service.process is None for service in self.manager.services.values())
+            print("OFF_RECONCILE_AND_LEASE_DENIAL=PASS", flush=True)
             assert (await client.put(self.path, headers=self.headers,
                                     json={"settings": {"mode": True}})).status_code == 422
 
