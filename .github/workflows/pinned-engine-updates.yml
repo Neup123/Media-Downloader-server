@@ -281,7 +281,7 @@ jobs:
       # leave green candidates as reviewable PRs instead of publishing releases.
       # An absent repository variable fails CLOSED.
       - name: Dispatch and await independent required candidate CI
-        if: success() && steps.detect.outputs.changed == 'true' && inputs.rehearsal_only != true && (inputs.demonstration == '' || inputs.demonstration == 'none') && vars.DOWNLOADER_AUTOMATED_RELEASES_APPROVED == 'true'
+        if: success() && github.ref == 'refs/heads/main' && steps.detect.outputs.changed == 'true' && inputs.rehearsal_only != true && (inputs.demonstration == '' || inputs.demonstration == 'none') && vars.DOWNLOADER_AUTOMATED_RELEASES_APPROVED == 'true'
         shell: bash
         env:
           CANDIDATE_BRANCH: ${{ steps.open_pr.outputs.branch }}
@@ -331,7 +331,7 @@ jobs:
 
       - name: Merge green candidate (normal branch protection still applies)
         id: promote
-        if: success() && steps.detect.outputs.changed == 'true' && inputs.rehearsal_only != true && (inputs.demonstration == '' || inputs.demonstration == 'none') && vars.DOWNLOADER_AUTOMATED_RELEASES_APPROVED == 'true'
+        if: success() && github.ref == 'refs/heads/main' && steps.detect.outputs.changed == 'true' && inputs.rehearsal_only != true && (inputs.demonstration == '' || inputs.demonstration == 'none') && vars.DOWNLOADER_AUTOMATED_RELEASES_APPROVED == 'true'
         shell: bash
         run: |
           set -euo pipefail
@@ -380,7 +380,7 @@ jobs:
 
           } 2>&1 | tee engine-update-promote-gate.log
       - name: Cut a patch release from the tested merged main
-        if: success() && steps.detect.outputs.changed == 'true' && inputs.rehearsal_only != true && (inputs.demonstration == '' || inputs.demonstration == 'none') && vars.DOWNLOADER_AUTOMATED_RELEASES_APPROVED == 'true'
+        if: success() && github.ref == 'refs/heads/main' && steps.detect.outputs.changed == 'true' && inputs.rehearsal_only != true && (inputs.demonstration == '' || inputs.demonstration == 'none') && vars.DOWNLOADER_AUTOMATED_RELEASES_APPROVED == 'true'
         shell: bash
         run: |
           set -euo pipefail

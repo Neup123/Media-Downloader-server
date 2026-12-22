@@ -57,5 +57,6 @@ def test_approval_preserves_version_in_the_exact_candidate_and_release():
     assert stage < build
     assert "vars.DOWNLOADER_AUTOMATED_RELEASES_APPROVED == 'true'" in steps[stage]["if"]
     assert "github.ref == 'refs/heads/main'" in steps[stage]["if"]
+    assert "github.ref == 'refs/heads/main'" in publish["if"]
     assert "cat VERSION" in publish["run"]
     assert "/app/VERSION | cmp - VERSION" in publish["run"]
