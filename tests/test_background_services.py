@@ -808,3 +808,68 @@ def test_private_preview_exclusive_cleanup_and_no_job_identity(client, settings,
         finally:
             await manager.close()
     asyncio.run(run())
+
+
+def test_reconcile_rechecks_mode_after_waiting_for_service_lock(client, settings, monkeypatch):
+    async def run():
+        manager, _ = setup_service(client, settings, mode="always")
+        service = manager.services["cobalt"]
+        starts = []
+
+        async def record_start(name):
+            starts.append(name)
+
+        monkeypatch.setattr(manager, "_start", record_start)
+        await service.lock.acquire()
+        try:
+            task = asyncio.create_task(manager.reconcile())
+            await asyncio.sleep(0)
+            assert not task.done()
+            set_mode(manager, "on-demand")
+        finally:
+            service.lock.release()
+        try:
+            await asyncio.wait_for(task, 5)
+            assert starts == []
+            assert service.process is None
+        finally:
+            await manager.close()
+
+    asyncio.run(run())
+
+
+def test_reconcile_retries_retained_process_after_off_stop_failure(client, settings, monkeypatch):
+    async def run():
+        manager, ids = setup_service(client, settings)
+        service = manager.services["cobalt"]
+        original = manager._stop
+        attempts = []
+
+        async def fail_once(name, job_id=None):
+            if name == "cobalt":
+                attempts.append(name)
+                if len(attempts) == 1:
+                    service.error = "Service stop failed: fixture"
+                    return
+            await original(name, job_id)
+
+        try:
+            await manager.acquire("cobalt", ids[0])
+            child = service.process
+            monkeypatch.setattr(manager, "_stop", fail_once)
+            await manager.save_mode("cobalt", {"mode": "off"})
+            assert service.process is child
+            assert child.returncode is None
+            await manager.reconcile()
+            assert attempts == ["cobalt", "cobalt"]
+            assert child.returncode is not None
+            assert service.process is None
+            assert not service.users
+            assert not service.logs
+            assert manager.mode("cobalt") == "off"
+            await manager.reconcile()
+            assert len(attempts) == 2
+        finally:
+            await manager.close()
+
+    asyncio.run(run())

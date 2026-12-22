@@ -2,12 +2,12 @@
 import asyncio
 import json
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
-from threading import Thread
+from threading import Event, Thread
 
 import pytest
 
 from app.adapters.cobalt_tunnel import eligible_single_post, inspect_cobalt_post, run_cobalt_tunnel
-from app.engine_failures import EngineFailure
+from app.engine_failures import EngineFailure, EngineFailureKind
 
 
 @pytest.mark.parametrize("url", [
@@ -56,6 +56,10 @@ def local_api():
                 reply = {"status": "tunnel", "filename": "media.mp4",
                          "url": self.server.base + "/tunnel?id=synthetic-secret"}
             data = json.dumps(reply).encode()
+            if self.server.stall_headers == "POST":
+                self.server.stalled.set()
+                self.server.unstall.wait(5)
+                return
             self.send_response(200)
             self.send_header("Content-Type", "application/json")
             self.send_header("Content-Length", str(len(data)))
@@ -66,12 +70,21 @@ def local_api():
             self.server.requests.append(("GET", self.path))
             self.server.authorization.append(self.headers.get("Authorization"))
             code, mime = self.server.item_responses.get(self.path, (self.server.code, self.server.mime))
+            if self.server.stall_headers == self.path:
+                self.server.stalled.set()
+                self.server.unstall.wait(5)
+                return
             self.send_response(code)
             if code == 302:
                 self.send_header("Location", self.server.base + "/private")
             self.send_header("Content-Type", mime)
             self.send_header("Content-Length", str(self.server.length))
             self.end_headers()
+            if self.path == self.server.stall_path:
+                self.wfile.flush()
+                self.server.stalled.set()
+                self.server.unstall.wait(5)
+                return
             self.wfile.write(b"synthetic fixture bytes")
 
     server = ThreadingHTTPServer(("127.0.0.1", 0), Handler)
@@ -82,12 +95,17 @@ def local_api():
     server.code = 200
     server.mime = "video/mp4"
     server.item_responses = {}
+    server.stall_path = None
+    server.stall_headers = None
+    server.stalled = Event()
+    server.unstall = Event()
     server.length = len(b"synthetic fixture bytes")
     thread = Thread(target=server.serve_forever, daemon=True)
     thread.start()
     try:
         yield server
     finally:
+        server.unstall.set()
         server.shutdown()
         server.server_close()
         thread.join(timeout=3)
@@ -291,3 +309,84 @@ def test_inspection_denies_non_posts_without_request(local_api, source):
     with pytest.raises(EngineFailure):
         asyncio.run(inspect_cobalt_post(url=source, base_url=local_api.base))
     assert local_api.requests == []
+
+
+def test_download_resolution_has_absolute_deadline(local_api, tmp_path, monkeypatch):
+    from app.adapters import cobalt_tunnel
+
+    cancelled = []
+
+    async def stalled_resolution(*args):
+        try:
+            await asyncio.sleep(60)
+        finally:
+            cancelled.append(True)
+
+    monkeypatch.setattr(cobalt_tunnel, "RESOLUTION_TIMEOUT_SECONDS", 0.01)
+    monkeypatch.setattr(cobalt_tunnel, "_resolve", stalled_resolution)
+    with pytest.raises(EngineFailure, match="local resolution timed out") as exc:
+        run(local_api, tmp_path)
+    assert exc.value.kind == EngineFailureKind.TIMEOUT
+    assert cancelled == [True]
+    assert not local_api.requests
+    assert not list(tmp_path.iterdir())
+
+
+@pytest.mark.parametrize("carousel", [False, True])
+def test_cancel_during_stalled_media_read_rolls_back(local_api, tmp_path, carousel):
+    if carousel:
+        set_carousel(local_api)
+        local_api.stall_path = "/tunnel?id=video"
+    else:
+        local_api.stall_path = "/tunnel?id=synthetic-secret"
+
+    async def cancel():
+        return local_api.stalled.is_set()
+
+    async def exercise():
+        with pytest.raises(asyncio.CancelledError):
+            async with asyncio.timeout(3):
+                await run_cobalt_tunnel(
+                    url=INSTAGRAM_POST if carousel else "https://www.youtube.com/watch?v=dQw4w9WgXcQ",
+                    base_url=local_api.base, workdir=tmp_path, on_progress=noop,
+                    on_log=noop, is_cancelled=cancel,
+                )
+
+    try:
+        asyncio.run(exercise())
+        assert local_api.stalled.is_set()
+        assert not list(tmp_path.iterdir())
+        assert local_api.requests[-1] == ("GET", local_api.stall_path)
+    finally:
+        local_api.unstall.set()
+
+
+@pytest.mark.parametrize("phase", ["resolution", "media", "carousel"])
+def test_cancel_before_response_headers(local_api, tmp_path, phase):
+    if phase == "carousel":
+        set_carousel(local_api)
+        local_api.stall_headers = "/tunnel?id=video"
+    elif phase == "media":
+        local_api.stall_headers = "/tunnel?id=synthetic-secret"
+    else:
+        local_api.stall_headers = "POST"
+
+    async def cancel():
+        return local_api.stalled.is_set()
+
+    async def exercise():
+        with pytest.raises(asyncio.CancelledError):
+            async with asyncio.timeout(3):
+                await run_cobalt_tunnel(
+                    url=INSTAGRAM_POST if phase == "carousel" else "https://www.youtube.com/watch?v=dQw4w9WgXcQ",
+                    base_url=local_api.base, workdir=tmp_path, on_progress=noop,
+                    on_log=noop, is_cancelled=cancel,
+                )
+
+    try:
+        asyncio.run(exercise())
+        assert local_api.stalled.is_set()
+        assert len(local_api.requests) == {"resolution": 1, "media": 2, "carousel": 3}[phase]
+        assert not list(tmp_path.iterdir())
+    finally:
+        local_api.unstall.set()

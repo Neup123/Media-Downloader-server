@@ -9,6 +9,7 @@ from __future__ import annotations
 import asyncio
 import json
 import re
+from contextlib import asynccontextmanager
 from pathlib import Path
 from urllib.parse import parse_qs, urlsplit
 
@@ -19,6 +20,8 @@ from app.engine_failures import EngineFailure, EngineFailureKind
 from app.security import UnsafeUrlError, validate_target_url
 
 MAX_RESPONSE_BYTES = 64 * 1024
+RESOLUTION_TIMEOUT_SECONDS = 30
+CANCELLATION_POLL_SECONDS = 0.25
 MEDIA_TYPE_PREFIXES = ("video/", "audio/", "image/")
 MEDIA_TYPES = {"application/octet-stream", "application/ogg"}
 
@@ -165,7 +168,7 @@ async def inspect_cobalt_post(*, url: str, base_url: str, api_key: str | None = 
     try:
         # A read-only probe has an absolute deadline, even if a peer drips
         # response chunks within the per-operation HTTP timeout.
-        async with asyncio.timeout(30):
+        async with asyncio.timeout(RESOLUTION_TIMEOUT_SECONDS):
             async with httpx.AsyncClient(timeout=httpx.Timeout(30.0, connect=5.0),
                                          trust_env=False, follow_redirects=False) as client:
                 items = await _resolve(client, base, url, api_key)
@@ -174,6 +177,49 @@ async def inspect_cobalt_post(*, url: str, base_url: str, api_key: str | None = 
         raise EngineFailure(EngineFailureKind.TIMEOUT, "cobalt local inspection timed out") from None
     except httpx.HTTPError:
         raise EngineFailure(EngineFailureKind.NETWORK, "cobalt local inspection failed") from None
+
+
+async def _await_cancellable(operation, is_cancelled, *, dispose=None):
+    """Own and drain an operation before its enclosing transport is closed."""
+    pending = asyncio.create_task(operation)
+    delivered = False
+    try:
+        while not pending.done():
+            await asyncio.wait({pending}, timeout=CANCELLATION_POLL_SECONDS)
+            if await is_cancelled():
+                raise asyncio.CancelledError
+        result = pending.result()
+        delivered = True
+        return result
+    finally:
+        if not pending.done():
+            pending.cancel()
+        await asyncio.gather(pending, return_exceptions=True)
+        if not delivered and dispose is not None and not pending.cancelled() and pending.exception() is None:
+            await dispose(pending.result())
+
+
+@asynccontextmanager
+async def _cancellable_media_response(client, target, is_cancelled):
+    request = client.build_request("GET", target, headers={"Accept-Encoding": "identity"})
+
+    async def close(response):
+        await response.aclose()
+
+    response = await _await_cancellable(client.send(request, stream=True), is_cancelled, dispose=close)
+    try:
+        yield response
+    finally:
+        await response.aclose()
+
+
+async def _cancellable_chunks(response, is_cancelled):
+    iterator = response.aiter_raw(chunk_size=65536)
+    while True:
+        try:
+            yield await _await_cancellable(anext(iterator), is_cancelled)
+        except StopAsyncIteration:
+            return
 
 
 async def run_cobalt_tunnel(*, url: str, base_url: str, workdir: Path,
@@ -193,12 +239,18 @@ async def run_cobalt_tunnel(*, url: str, base_url: str, workdir: Path,
                                      trust_env=False, follow_redirects=False) as client:
             if await is_cancelled():
                 raise asyncio.CancelledError
-            items = await _resolve(client, base, url, api_key)
+            # Bound metadata resolution independently of media streaming.
+            # Per-read HTTP timeouts alone permit an indefinitely dripping peer.
+            try:
+                async with asyncio.timeout(RESOLUTION_TIMEOUT_SECONDS):
+                    items = await _await_cancellable(_resolve(client, base, url, api_key), is_cancelled)
+            except TimeoutError:
+                raise EngineFailure(EngineFailureKind.TIMEOUT, "cobalt local resolution timed out") from None
             await on_log("Starting local cobalt media tunnel")
             for index, (target, stem, kind) in enumerate(items):
                 if await is_cancelled():
                     raise asyncio.CancelledError
-                async with client.stream("GET", target, headers={"Accept-Encoding": "identity"}) as response:
+                async with _cancellable_media_response(client, target, is_cancelled) as response:
                     _status(response)
                     mime = response.headers.get("content-type", "").split(";", 1)[0].strip().lower()
                     if kind is not None:
@@ -223,7 +275,7 @@ async def run_cobalt_tunnel(*, url: str, base_url: str, workdir: Path,
                     downloaded = 0
                     with candidate.open("xb") as output:
                         partial = candidate
-                        async for chunk in response.aiter_raw(chunk_size=65536):
+                        async for chunk in _cancellable_chunks(response, is_cancelled):
                             if await is_cancelled():
                                 raise asyncio.CancelledError
                             output.write(chunk)
