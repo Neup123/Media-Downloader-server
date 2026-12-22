@@ -1,7 +1,7 @@
 openapi: 3.1.0
 info:
   title: Downloader Server API
-  version: 0.3.1
+  version: 0.3.2
   description: |-
     # Downloader Server API
 

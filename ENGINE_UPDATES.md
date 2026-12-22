@@ -12,7 +12,7 @@ base-image family. It never runs in the downloader service at runtime.
 | yt-dlp | yt-dlp | Candidate PR + automated gate |
 | gallery-dl | gallery-dl | Candidate PR + automated gate |
 | you-get | you-get | Candidate PR + automated gate |
-| svtplay-dl | svtplay-dl | Candidate PR is blocked until a real site-specific E2E smoke is added |
+| svtplay-dl | svtplay-dl | Detected and recorded as deferred until a real site-specific E2E smoke is added |
 | aria2c | Debian trixie package | Exact apt pin + candidate PR, Docker/Nextcloud WebDAV gate |
 | generic / curl | Debian trixie package | Initialize an exact curl apt pin, then gated candidate updates |
 | get-sauce | Pinned Go source tag | Weekly release detection and smoke-blocked candidate PR; no unattended merge until live site-specific acceptance |
@@ -48,6 +48,11 @@ artifact SHA-256 digest. Python dependency versions are updated as exact
 `package==version` pins. The digest is recorded in the report for traceability;
 **pip is not yet configured with a complete hash-locked dependency graph**.
 Do not describe this as checksum-enforced installation.
+
+The scheduled workflow records newer PyPI pins without verified legal WebDAV
+coverage in `deferred_updates` in the downloadable engine report, even when
+every candidate is deferred. Eligible pins still run through the independent
+candidate gate, Docker build, and disposable Nextcloud delivery tests.
 
 ## Required repository Actions setting
 

@@ -60,6 +60,24 @@ def test_does_not_downgrade_when_registry_reports_older_version():
     assert plan_updates(original, read)["updates"] == []
 
 
+def test_scheduled_plan_updates_covered_pins_and_preserves_deferred_candidate():
+    original = "gallery-dl==1.32.22\nsvtplay-dl==4.211\n"
+    latest = {"gallery-dl": "1.32.23", "svtplay-dl": "4.223"}
+
+    def read(name):
+        return {"releases": {latest[name]: artifacts(latest[name])}}
+
+    plan = plan_updates(original, read, verified_only=True)
+    assert apply_updates(original, plan) == "gallery-dl==1.32.23\nsvtplay-dl==4.211\n"
+    assert plan["deferred_updates"] == [{
+        "engine": "svtplay-dl", "from": "4.211", "to": "4.223",
+        "artifact_sha256": "a" * 64, "reason": "No verified legal Nextcloud WebDAV smoke fixture",
+    }]
+    assert [change["engine"] for change in plan_updates(original, read)["updates"]] == [
+        "gallery-dl", "svtplay-dl",
+    ]
+
+
 def test_duplicate_pins_and_non_engine_pins():
     with pytest.raises(ValueError, match="Duplicate"):
         pins_from_requirements("yt-dlp==1.2\nyt-dlp==1.3\n")

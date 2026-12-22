@@ -1,0 +1,103 @@
+name: Publish Downloader Server 0.3.2 release image
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - ".github/workflows/release-v0.3.2.yml"
+  workflow_dispatch:
+
+permissions:
+  contents: write
+  packages: write
+  actions: read
+
+concurrency:
+  group: downloader-core-v0.3.2-release
+  cancel-in-progress: false
+
+jobs:
+  release:
+    if: github.ref == 'refs/heads/main' && github.repository == 'Neup123/Media-Downloader-server'
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    env:
+      DATA_DIR: /tmp/downloader-release-test-data
+      IMAGE: ghcr.io/neup123/media-downloader-server
+      VERSION: 0.3.2
+      GH_TOKEN: ${{ github.token }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Refuse to move an existing versioned release
+        id: check
+        run: |
+          set -euo pipefail
+          if gh release view "v$VERSION" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
+            echo "Release v$VERSION already exists; no republish."
+            echo "publish=false" >> "$GITHUB_OUTPUT"
+          else
+            echo "publish=true" >> "$GITHUB_OUTPUT"
+          fi
+      - name: Ensure the release version matches the shipped VERSION source
+        if: steps.check.outputs.publish == 'true'
+        run: test "$(cat VERSION)" = "$VERSION"
+      - name: Require unit, container and live WebDAV checks on this main commit
+        if: steps.check.outputs.publish == 'true'
+        shell: bash
+        run: |
+          set -euo pipefail
+          for workflow in test.yml live-nextcloud-e2e.yml; do
+            result=''
+            for attempt in {1..120}; do
+              result=$(gh api --method GET "repos/$GITHUB_REPOSITORY/actions/workflows/$workflow/runs" \
+                -f branch=main -f event=push -f head_sha="$GITHUB_SHA" -F per_page=20 \
+                --jq '.workflow_runs[0].conclusion // empty')
+              if [[ -n "$result" ]]; then break; fi
+              sleep 15
+            done
+            if [[ "$result" != success ]]; then
+              printf '%s did not pass on %s (conclusion=%s)\n' "$workflow" "$GITHUB_SHA" "$result" >&2
+              exit 1
+            fi
+          done
+          test "$(git ls-remote origin refs/heads/main | cut -f1)" = "$GITHUB_SHA"
+      - name: Build the production versioned image
+        if: steps.check.outputs.publish == 'true'
+        run: |
+          set -euo pipefail
+          docker build --pull --label "org.opencontainers.image.source=https://github.com/$GITHUB_REPOSITORY" \
+            --label "org.opencontainers.image.revision=$GITHUB_SHA" \
+            --label "org.opencontainers.image.version=$VERSION" \
+            -t "$IMAGE:$VERSION" .
+      - name: Publish to GHCR and verify it can be pulled
+        if: steps.check.outputs.publish == 'true'
+        run: |
+          set -euo pipefail
+          printf '%s' "$GH_TOKEN" | docker login ghcr.io --username "$GITHUB_ACTOR" --password-stdin
+          if docker manifest inspect "$IMAGE:$VERSION" >/dev/null 2>&1; then
+            docker pull "$IMAGE:$VERSION"
+            test "$(docker image inspect --format '{{index .Config.Labels "org.opencontainers.image.version"}}' "$IMAGE:$VERSION")" = "$VERSION"
+            test "$(docker image inspect --format '{{index .Config.Labels "org.opencontainers.image.revision"}}' "$IMAGE:$VERSION")" = "$GITHUB_SHA"
+          else
+            test "$(git ls-remote origin refs/heads/main | cut -f1)" = "$GITHUB_SHA"
+            docker push "$IMAGE:$VERSION"
+            docker image rm "$IMAGE:$VERSION"
+            docker pull "$IMAGE:$VERSION"
+          fi
+          test "$(docker image inspect --format '{{index .Config.Labels "org.opencontainers.image.revision"}}' "$IMAGE:$VERSION")" = "$GITHUB_SHA"
+          test "$(docker image inspect --format '{{index .Config.Labels "org.opencontainers.image.version"}}' "$IMAGE:$VERSION")" = "$VERSION"
+          docker run --rm --network none --entrypoint python "$IMAGE:$VERSION" -c \
+            'from pathlib import Path; import app.main; assert Path("VERSION").read_text().strip() == "0.3.2"'
+          digest=$(docker image inspect --format '{{index .RepoDigests 0}}' "$IMAGE:$VERSION")
+          [[ "$digest" =~ ^ghcr\.io/neup123/media-downloader-server@sha256:[0-9a-f]{64}$ ]]
+          echo "RELEASE_DIGEST=$digest" >> "$GITHUB_ENV"
+      - name: Create GitHub v0.3.2 release only after registry verification
+        if: steps.check.outputs.publish == 'true'
+        run: |
+          set -euo pipefail
+          test "$(git ls-remote origin refs/heads/main | cut -f1)" = "$GITHUB_SHA"
+          gh release create "v$VERSION" --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" \
+            --title "Downloader Server $VERSION" \
+            --notes "Versioned standalone service image: $IMAGE:$VERSION. Verified manifest: $RELEASE_DIGEST. See EGRESS_GUARD.md for production host acceptance."

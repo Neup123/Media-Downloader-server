@@ -76,14 +76,25 @@ def select_stable_release(metadata: dict[str, Any]) -> tuple[str, str]:
     return max(found, key=lambda item: _version_tuple(item[0]))
 
 
-def plan_updates(requirements: str, release_reader=fetch_release_data) -> dict[str, Any]:
+def plan_updates(
+    requirements: str, release_reader=fetch_release_data, *, verified_only: bool = False,
+) -> dict[str, Any]:
     pins = pins_from_requirements(requirements)
     updates = []
     for package, current in sorted(pins.items()):
         latest, digest = select_stable_release(release_reader(package))
         if newer(latest, current):
             updates.append({"engine": package, "from": current, "to": latest, "artifact_sha256": digest})
-    return {"updates": updates, "checked": pins, "unmanaged_engine": "aria2c (Debian pin; separate update track)"}
+    report = {"updates": updates, "checked": pins, "unmanaged_engine": "aria2c (Debian pin; separate update track)"}
+    if verified_only:
+        from scripts.engine_smoke_coverage import PYPI_ENGINE_SMOKE_VERIFIED
+
+        report["updates"] = [change for change in updates if change["engine"] in PYPI_ENGINE_SMOKE_VERIFIED]
+        report["deferred_updates"] = [
+            {**change, "reason": "No verified legal Nextcloud WebDAV smoke fixture"}
+            for change in updates if change["engine"] not in PYPI_ENGINE_SMOKE_VERIFIED
+        ]
+    return report
 
 
 def apply_updates(requirements: str, plan: dict[str, Any]) -> str:
@@ -112,9 +123,10 @@ def main() -> None:
     parser.add_argument("--requirements", type=Path, default=Path("requirements.txt"))
     parser.add_argument("--report", type=Path, required=True)
     parser.add_argument("--apply", action="store_true")
+    parser.add_argument("--verified-only", action="store_true", help="Defer engines without verified WebDAV smoke coverage")
     args = parser.parse_args()
     original = args.requirements.read_text(encoding="utf-8")
-    report = plan_updates(original)
+    report = plan_updates(original, verified_only=args.verified_only)
     args.report.write_text(json.dumps(report, indent=2) + "\n", encoding="utf-8")
     if args.apply and report["updates"]:
         args.requirements.write_text(apply_updates(original, report), encoding="utf-8")
