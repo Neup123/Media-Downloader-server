@@ -22,6 +22,7 @@ import httpx
 
 from app.adapters.generic import effective_settings
 from app.engine_failures import EngineFailure, EngineFailureKind
+from app.pyload_manual_choice import interactive_choice
 from app.security import validate_target_url
 
 MAX_RESPONSE = 256 * 1024
@@ -118,18 +119,25 @@ async def attach_manual_client(*, api_url, api_key, identity, transport=None):
         raise _fail("pyLoad manual client attachment was not confirmed")
 
 
-async def read_manual_image(*, api_url, api_key, identity, transport=None):
+async def read_manual_task(*, api_url, api_key, identity, transport=None):
     """Private candidate transport: never return arbitrary upstream fields."""
-    result = await _manual_call(api_url, api_key, identity, "image", {}, transport)
+    result = await _manual_call(api_url, api_key, identity, "task", {}, transport)
     if not isinstance(result, dict) or set(result) != {"task"}:
         raise _fail("Invalid pyLoad manual response")
     task = result["task"]
     if task is None:
         return None
     if (not isinstance(task, dict)
-            or set(task) != {"task_id", "image_mime", "image_base64", "seconds_remaining"}
-            or type(task["task_id"]) is not int or task["task_id"] < 0
-            or type(task["seconds_remaining"]) is not int or not 1 <= task["seconds_remaining"] <= 3600
+            or type(task.get("task_id")) is not int or task["task_id"] < 0
+            or type(task.get("seconds_remaining")) is not int
+            or not 1 <= task["seconds_remaining"] <= 3600):
+        raise _fail("Invalid pyLoad manual task")
+    if task.get("kind") == "interactive":
+        if (set(task) != {"task_id", "kind", "prompt", "choices", "seconds_remaining"}
+                or interactive_choice({"prompt": task["prompt"], "choices": task["choices"]}) is None):
+            raise _fail("Invalid pyLoad interactive task")
+        return task
+    if (set(task) != {"task_id", "image_mime", "image_base64", "seconds_remaining"}
             or task["image_mime"] not in ("image/png", "image/jpeg")
             or not isinstance(task["image_base64"], str) or len(task["image_base64"]) > 131072):
         raise _fail("Invalid pyLoad manual task")

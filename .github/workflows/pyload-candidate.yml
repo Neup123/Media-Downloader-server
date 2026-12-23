@@ -20,6 +20,7 @@ on:
       - app/background_services.py
       - app/main.py
       - app/pyload_manual_gateway.py
+      - app/pyload_manual_choice.py
       - openapi.yaml
       - app/engine_gate.py
       - app/config.py
@@ -99,13 +100,16 @@ jobs:
             sleep 3
           done
           test "$ready" = 1
-          docker run --rm --network "container:$name" --user root --cap-add NET_ADMIN \
+          for interactive in 0 1; do
+            docker run --rm --network "container:$name" --user root --cap-add NET_ADMIN \
             --entrypoint sh -e PYLOAD_ISOLATED_PACKAGE_SMOKE=1 \
             -e PYLOAD_ISOLATED_WEBDAV_SMOKE=1 -e NEXTCLOUD_ADMIN_PASSWORD \
+            -e "PYLOAD_OWNED_INTERACTIVE_FIXTURE=$interactive" \
             downloader-pyload-candidate:test \
-            -ec 'test "$(ls /sys/class/net)" = lo; ip address add 192.0.0.9/32 dev lo; \
+            -ec 'test "$(ls /sys/class/net)" = lo; ip address replace 192.0.0.9/32 dev lo; \
             test -z "$(ip route show default)"; exec setpriv --reuid=10001 --regid=10001 --clear-groups \
             --bounding-set=-all --no-new-privs env HOME=/data USER=downloader LOGNAME=downloader python -u scripts/smoke_pyload_candidate.py'
+          done
 
   dual-native-lifecycle:
     runs-on: ubuntu-latest

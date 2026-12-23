@@ -69,6 +69,8 @@ async def verify_package_handoff(root, manager, settings, sessions, control):
     address = "192.0.0.9"
     payload = b"synthetic pyLoad fixture\n" * 8192
     requests = []
+    interactive = os.getenv("PYLOAD_OWNED_INTERACTIVE_FIXTURE") == "1"
+    fixture_path = "/fixture-interactive.bin" if interactive else "/fixture.bin"
     class Handler(http.server.BaseHTTPRequestHandler):
         def log_message(self, *_):
             pass
@@ -80,7 +82,7 @@ async def verify_package_handoff(root, manager, settings, sessions, control):
             self.end_headers()
 
         def do_GET(self):
-            if self.path != "/fixture.bin":
+            if self.path != fixture_path:
                 self.send_error(404)
                 return
             requests.append(self.path)
@@ -111,7 +113,7 @@ async def verify_package_handoff(root, manager, settings, sessions, control):
         observed_bindings.append(identity)
     manager.bind_pyload_package = verify_binding
     try:
-        url = f"http://{address}:{server.server_port}/fixture.bin"
+        url = f"http://{address}:{server.server_port}{fixture_path}"
         with sessions() as session:
             assert pyload_candidate_permitted(session, settings)
             assert not engine_permitted(session, "pyload"), "Public registry must remain closed"
@@ -160,9 +162,16 @@ async def verify_package_handoff(root, manager, settings, sessions, control):
                             view = await client.post(prefix + "/task", json=scope, headers=control.headers)
                             assert view.status_code == 200 and view.headers["Cache-Control"] == "no-store"
                             body = view.json()
-                            assert body["image_mime"] == "image/png" and body["seconds_remaining"] > 0
-                            assert base64.b64decode(body["image_base64"], validate=True).startswith(bytes.fromhex("89504e470d0a1a0a"))
-                            answer = {**scope, "verification_id": body["verification_id"], "answer": "fixture-manual-answer"}
+                            assert body["seconds_remaining"] > 0
+                            if interactive:
+                                assert set(body) == {"kind", "prompt", "choices", "seconds_remaining", "verification_id"}
+                                assert body["kind"] == "interactive"
+                                assert body["choices"] == ["First label", "Second label"]
+                            else:
+                                assert body["image_mime"] == "image/png"
+                                assert base64.b64decode(body["image_base64"], validate=True).startswith(bytes.fromhex("89504e470d0a1a0a"))
+                            answer = {**scope, "verification_id": body["verification_id"],
+                                      "answer": "2" if interactive else "fixture-manual-answer"}
                             denied = await client.post(prefix + "/answer", json={**answer, "owner_id": "other-owner"}, headers=control.headers)
                             assert denied.status_code == 404
                             response = await client.post(prefix + "/answer", json=answer, headers=control.headers)
@@ -203,6 +212,8 @@ async def verify_package_handoff(root, manager, settings, sessions, control):
             print("ACTUAL_PYLOAD_NEXTCLOUD_WEBDAV_READBACK=PASS", flush=True)
             print("ACTUAL_PYLOAD_OWNED_WORKER_WEBDAV_READBACK=PASS", flush=True)
             print("ACTUAL_PYLOAD_OWNED_MANUAL_RESUME_WEBDAV=PASS", flush=True)
+            if interactive:
+                print("ACTUAL_PYLOAD_OWNED_INTERACTIVE_RESUME_WEBDAV=PASS", flush=True)
         else:
             destination = Path(records[0]["path"])
             assert destination.is_relative_to(settings.output_dir)

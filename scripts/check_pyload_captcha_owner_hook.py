@@ -35,6 +35,7 @@ def fixture_captcha(package_id, file_id, label=None):
     # Reuse actual BaseCaptcha methods without booting a provider plugin.
     # The only stubbed parts are local plugin logging/check/cleanup and PyFile.
     captcha = object.__new__(BaseCaptcha)
+    captcha.__name__ = "OwnedFixture"
     captcha.pyload = core
     captcha.pyfile = NS(id=file_id, package=lambda: NS(id=package_id, name=label, folder=label),
                         url="https://example.test/same-source",
@@ -65,7 +66,10 @@ with tempfile.TemporaryDirectory() as temp:
         assert manager.handle_captcha(unrelated, 60)
         with ThreadPoolExecutor(max_workers=3) as pool:
             jobs = [
-                pool.submit(first.decrypt_interactive, {}, 60),
+                pool.submit(first.decrypt_interactive, {"core_owned_choice_v1": {
+                    "prompt": "Choose the requested fixture label.",
+                    "choices": ["First choice", "Second choice"],
+                }}, 60),
                 pool.submit(second.decrypt_invisible, {}, 60),
                 pool.submit(third.decrypt_image, image, "png", "textual", False, 60),
             ]
@@ -107,11 +111,20 @@ with tempfile.TemporaryDirectory() as temp:
                 assert sorted(accepted) == [False, True]
                 assert bindings.manual_image(10, 12, label) is None
                 assert not bindings.submit_manual_text(10, 12, label, tid, "fixture-answer")
-                # Interactive/invisible tasks stay unsupported in this bridge.
-                for captcha in (first, second):
-                    api.set_captcha_result(int(captcha.task.id), "fixture-answer")
-                for job in jobs:
-                    assert job.result(timeout=5) == "fixture-answer"
+                interaction = bindings.manual_task(10, 11, label)
+                assert interaction["kind"] == "interactive"
+                assert interaction["choices"] == ["First choice", "Second choice"]
+                assert bindings.manual_task(20, 21, "core-" + f"{20:032x}") is None
+                assert not bindings.submit_manual_text(20, 21, "core-" + f"{20:032x}",
+                                                       interaction["task_id"], "2")
+                assert not bindings.submit_manual_text(10, 11, label, interaction["task_id"], "9")
+                assert bindings.submit_manual_text(10, 11, label, interaction["task_id"], "2")
+                assert not bindings.submit_manual_text(10, 11, label, interaction["task_id"], "2")
+                assert jobs[0].result(timeout=5) == "2"
+                assert not jobs[1].done()
+                api.set_captcha_result(int(second.task.id), "fixture-cleanup")
+                assert jobs[1].result(timeout=5) == "fixture-cleanup"
+                assert jobs[2].result(timeout=5) == "fixture-answer"
                 for captcha, package_id, file_id in ((first, 10, 11), (second, 20, 21), (third, 10, 12)):
                     assert bindings.owned_waiting(package_id, file_id, "core-" + f"{package_id:032x}", int(captcha.task.id)) is None
             finally:
@@ -124,3 +137,4 @@ with tempfile.TemporaryDirectory() as temp:
 assert all(getattr(BaseCaptcha, name) is method for name, method in original.items())
 print("ACTUAL_PYLOAD_CAPTCHA_FILE_BINDING=PASS", flush=True)
 print("ACTUAL_PYLOAD_SCOPED_MANUAL_IMAGE_RESPONSE=PASS", flush=True)
+print("ACTUAL_PYLOAD_SCOPED_INTERACTIVE_RESPONSE_AND_RESUME=PASS", flush=True)

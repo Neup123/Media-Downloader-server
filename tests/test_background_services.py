@@ -646,7 +646,7 @@ def test_pyload_manual_bridge_owner_replay_and_revocation(client, settings, monk
         calls.append(("answer", kwargs))
         return True
 
-    monkeypatch.setattr("app.adapters.pyload_candidate.read_manual_image", read)
+    monkeypatch.setattr("app.adapters.pyload_candidate.read_manual_task", read)
     monkeypatch.setattr("app.adapters.pyload_candidate.submit_manual_answer", answer)
 
     async def run():

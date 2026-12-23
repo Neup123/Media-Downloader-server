@@ -17,6 +17,8 @@ from functools import wraps
 from threading import RLock
 from weakref import WeakKeyDictionary
 
+from app.pyload_manual_choice import interactive_choice, valid_choice_answer
+
 METHODS = ("decrypt_image", "decrypt_interactive", "decrypt_invisible")
 MAX_IMAGE = 96 * 1024
 LABEL = re.compile(r"core-[0-9a-f]{32}")
@@ -43,6 +45,7 @@ class CandidateBindings:
         self.manager = manager
         self._active = ContextVar("pyload_candidate_file", default=None)
         self._bindings = WeakKeyDictionary()
+        self._choices = WeakKeyDictionary()
         self._lock = RLock()
 
     def owner(self, task):
@@ -107,6 +110,24 @@ class CandidateBindings:
                 return None
             return self._manual_image(tasks[0])
 
+    def manual_task(self, package_id, file_id, label):
+        if not valid_identity(package_id, file_id, label):
+            return None
+        with self.manager.lock:
+            tasks = self._waiting_locked((package_id, file_id, label))
+            if len(tasks) != 1:
+                return None
+            task = tasks[0]
+            with self._lock:
+                choice = self._choices.get(task)
+            if choice is None:
+                return self._manual_image(task)
+            remaining = int(task.wait_until - time.monotonic())
+            if remaining <= 0:
+                return None
+            return {"task_id": int(task.id), "kind": "interactive",
+                    **choice, "seconds_remaining": remaining}
+
     def submit_manual_text(self, package_id, file_id, label, task_id, answer):
         """Accept a human-entered response once; not a provider-success claim."""
         if (not valid_identity(package_id, file_id, label)
@@ -119,7 +140,12 @@ class CandidateBindings:
             if len(tasks) != 1 or tasks[0].id != str(task_id):
                 return False
             task = tasks[0]
-            if self._manual_image(task) is None:
+            with self._lock:
+                choice = self._choices.get(task)
+            if choice is not None:
+                if not valid_choice_answer(answer, len(choice["choices"])):
+                    return False
+            elif self._manual_image(task) is None:
                 return False
             task.set_result(answer)
             # Upstream remove_task would acquire the same non-reentrant lock.
@@ -134,19 +160,26 @@ class CandidateBindings:
         original_methods = {name: getattr(captcha_class, name) for name in METHODS}
         def factory(*args, **kwargs):
             task = original_factory(*args, **kwargs)
-            identity = self._active.get()
-            if identity is not None:
+            active = self._active.get()
+            if active is not None:
+                identity, interactive = active
                 with self._lock:
                     self._bindings[task] = identity
+                    if interactive:
+                        params, task_type, result_type = task.get_captcha()
+                        if task_type == result_type == "interactive" and isinstance(params, dict):
+                            choice = interactive_choice(params.get("core_owned_choice_v1"))
+                            if choice is not None:
+                                self._choices[task] = choice
             return task
 
-        def bound(method):
+        def bound(name, method):
             @wraps(method)
             def wrapper(captcha, *args, **kwargs):
                 if captcha.pyload.captcha_manager is not self.manager:
                     return method(captcha, *args, **kwargs)
                 identity = file_identity(captcha.pyfile)
-                token = self._active.set(identity)
+                token = self._active.set((identity, name == "decrypt_interactive") if identity else None)
                 try:
                     return method(captcha, *args, **kwargs)
                 finally:
@@ -156,7 +189,7 @@ class CandidateBindings:
         self.manager.new_task = factory
         try:
             for name, method in original_methods.items():
-                setattr(captcha_class, name, bound(method))
+                setattr(captcha_class, name, bound(name, method))
             yield self
         finally:
             for name, method in original_methods.items():

@@ -82,6 +82,16 @@ def register_manual_api(core, bindings):
         core.last_client_connected = time.monotonic()
         return reply({"task": bindings.manual_image(**body)})
 
+    @app.post(PREFIX + "/task")
+    @apikey_auth
+    @rate_limit(count=60, period=60)
+    def candidate_task():
+        body, error = validate()
+        if error is not None:
+            return error
+        core.last_client_connected = time.monotonic()
+        return reply({"task": bindings.manual_task(**body)})
+
     @app.post(PREFIX + "/answer")
     @apikey_auth
     @rate_limit(count=30, period=60)
