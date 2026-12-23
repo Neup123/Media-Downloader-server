@@ -60,12 +60,14 @@ jobs:
       - name: Verify exact upstream file ownership at manual task creation
         run: |
           docker run --rm --network none --cap-drop ALL --security-opt no-new-privileges:true \
+            --env PYTHONPATH=/app/scripts \
             --mount "type=bind,src=$PWD/scripts,dst=/fixture,readonly" \
             --entrypoint /opt/pyload/bin/python downloader-pyload-candidate:test /fixture/check_pyload_captcha_owner_hook.py
 
       - name: Verify actual private manual-image API authentication
         run: |
           docker run --rm --network none --cap-drop ALL --security-opt no-new-privileges:true \
+            --env PYTHONPATH=/app/scripts \
             --mount "type=bind,src=$PWD/scripts,dst=/fixture,readonly" \
             --entrypoint /opt/pyload/bin/python downloader-pyload-candidate:test /fixture/check_pyload_manual_api.py
 

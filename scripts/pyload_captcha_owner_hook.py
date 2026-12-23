@@ -17,7 +17,7 @@ from functools import wraps
 from threading import RLock
 from weakref import WeakKeyDictionary
 
-from app.pyload_manual_choice import interactive_choice, valid_choice_answer
+from pyload_manual_choice import interactive_choice, valid_choice_answer
 
 METHODS = ("decrypt_image", "decrypt_interactive", "decrypt_invisible")
 MAX_IMAGE = 96 * 1024
