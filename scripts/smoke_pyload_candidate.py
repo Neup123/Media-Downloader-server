@@ -70,7 +70,7 @@ async def verify_package_handoff(root, manager, settings, sessions, control):
     payload = b"synthetic pyLoad fixture\n" * 8192
     requests = []
     interactive = os.getenv("PYLOAD_OWNED_INTERACTIVE_FIXTURE") == "1"
-    fixture_path = "/fixture-interactive.bin" if interactive else "/fixture.bin"
+    fixture_path = "/fixture.bin"
     class Handler(http.server.BaseHTTPRequestHandler):
         def log_message(self, *_):
             pass
@@ -318,6 +318,8 @@ async def smoke():
             fixture_plugin.parent.mkdir(parents=True, exist_ok=True)
             assert not fixture_plugin.exists()
             shutil.copyfile(ROOT / "scripts/fixtures/FixtureManualDownload.py", fixture_plugin)
+            if os.getenv("PYLOAD_OWNED_INTERACTIVE_FIXTURE") == "1":
+                fixture_plugin.with_name("owned-interactive-fixture").touch(exist_ok=False)
             encryption_key = Fernet.generate_key().decode("ascii")
         else:
             encryption_key = None
