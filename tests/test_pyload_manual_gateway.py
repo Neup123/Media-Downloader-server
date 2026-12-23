@@ -84,7 +84,8 @@ def test_invalid_or_failed_operation_never_echoes_answer(client, auth_headers, m
         assert "secret-fixture" not in result.text
         assert "sensitive-fixture-detail" not in result.text
 
-def test_http_gateway_reaches_real_owner_binding_and_private_transport(settings, monkeypatch):
+@pytest.mark.parametrize("interactive", [False, True])
+def test_http_gateway_reaches_real_owner_binding_and_private_transport(settings, monkeypatch, interactive):
     """Use the actual app, database, manager and adapter; only native wire is synthetic."""
     import asyncio
     import json
@@ -105,8 +106,11 @@ def test_http_gateway_reaches_real_owner_binding_and_private_transport(settings,
     identity = (7, 9, "core-" + "c" * 32)
     private_key = "pl_synthetic_fixture"
     calls = []
-    native_task = {"task_id": 41, "image_mime": VIEW["image_mime"],
-                   "image_base64": VIEW["image_base64"], "seconds_remaining": 60}
+    challenge = ({"kind": "interactive", "prompt": "Choose the fixture label.",
+                  "choices": ["First label", "Second label"]} if interactive else
+                 {key: VIEW[key] for key in ("image_mime", "image_base64")})
+    native_task = {"task_id": 41, **challenge, "seconds_remaining": 60}
+    human_answer = "2" if interactive else "human"
 
     def native_wire(request):
         assert request.url.host == "127.0.0.1" and request.url.port == 8000
@@ -114,15 +118,15 @@ def test_http_gateway_reaches_real_owner_binding_and_private_transport(settings,
         body = json.loads(request.content)
         assert tuple(body[key] for key in ("package_id", "file_id", "label")) == identity
         calls.append(request.url.path)
-        if request.url.path == "/core-candidate/manual/image":
+        if request.url.path == "/core-candidate/manual/task":
             return httpx.Response(200, json={"task": native_task})
         assert request.url.path == "/core-candidate/manual/answer"
-        assert body["task_id"] == 41 and body["answer"] == "human"
+        assert body["task_id"] == 41 and body["answer"] == human_answer
         return httpx.Response(200, json={"accepted": True})
 
     wire = httpx.MockTransport(native_wire)
-    monkeypatch.setattr(pyload_candidate, "read_manual_image",
-                        partial(pyload_candidate.read_manual_image, transport=wire))
+    monkeypatch.setattr(pyload_candidate, "read_manual_task",
+                        partial(pyload_candidate.read_manual_task, transport=wire))
     monkeypatch.setattr(pyload_candidate, "submit_manual_answer",
                         partial(pyload_candidate.submit_manual_answer, transport=wire))
 
@@ -167,12 +171,14 @@ def test_http_gateway_reaches_real_owner_binding_and_private_transport(settings,
                 first = await post("task", scope)
                 assert first.status_code == 200 and first.headers["cache-control"] == "no-store"
                 view = first.json()
-                assert set(view) == set(VIEW)
-                assert view["image_base64"] == VIEW["image_base64"]
+                assert set(view) == {*challenge, "verification_id", "seconds_remaining"}
+                assert {key: view[key] for key in challenge} == challenge
                 assert 1 <= view["seconds_remaining"] <= 60
                 assert (await post("task", scope)).json()["verification_id"] == view["verification_id"]
-                answer = {**scope, "verification_id": view["verification_id"], "answer": "human"}
+                answer = {**scope, "verification_id": view["verification_id"], "answer": human_answer}
                 assert (await post("answer", {**answer, "owner_id": "bob"})).status_code == 404
+                if interactive:
+                    assert (await post("answer", {**answer, "answer": "9"})).status_code == 404
                 results = await asyncio.gather(post("answer", answer), post("answer", answer))
                 assert sorted(result.status_code for result in results) == [200, 404]
                 assert next(result for result in results if result.status_code == 200).json() == {"accepted": True}

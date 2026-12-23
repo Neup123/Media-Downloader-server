@@ -162,8 +162,8 @@ forwarding a response, since a lease may expire between requests. The trusted se
 must authenticate with the Core API key and derive `owner_id` from signed
 identity; a browser must never receive the Core key. Nextcloud's
 `/user/api/pyload/manual/{action}` derives the owner server-side. The
-task response contains an opaque verification ID, PNG/JPEG data and
-remaining seconds, not native package/file/task IDs. A successful answer
+task response contains an opaque verification ID, remaining seconds and
+either PNG/JPEG data or a bounded interactive choice. A successful answer
 acknowledges forwarding only, not provider acceptance or download completion.
 Expiry, revocation and one-use semantics stay in the existing service manager.
 
@@ -221,3 +221,14 @@ still reports production activation unavailable.
 The disposable WebDAV smoke now installs a fixture-only upstream downloader plugin into its newly generated pyLoad profile. It matches only the fixed network-none local fixture, asserts zero capabilities and no external network, uses the actual upstream manual image task factory and requires a fixed synthetic test response before the ordinary file transfer. The existing worker must persist the owned waiting state and free the global slot; the real authenticated Core HTTP boundary must deny anonymous and cross-owner reads and responses, expose the bounded owned image, accept one response, reject replay, clear waiting metadata and complete the existing verified WebDAV delivery. The local no-owner smoke remains unchanged. This is not a real provider challenge, automatic solving, native Nextcloud UI or production admission. The fixture is never installed by the production build.
 
 The owned manual-response path attaches its authenticated trusted client while the exact single-file package is still in the collector, before queue admission. This uses the pinned upstream presence marker and returns only a strict acknowledgement; collector attachment does not expose a task or start a transfer. The ordinary image and answer routes continue requiring the exact queued package. A denied or ambiguous attachment fails the job and cleans up the owned collector without queueing it. The isolated fixture now presents its synthetic challenge immediately, without a test-only delay.
+### Owner-bound interactive choice
+
+The candidate can present a manual choice from a cooperating, owner-controlled
+source. The local plugin opts in via a bounded plain-text choice descriptor.
+Core ties the opaque session to the signed owner, the live job, the daemon
+generation and the exact package/file/task. A choice is submitted once and the
+worker observes the ordinary download status after the provider acknowledges it.
+The browser receives only the prompt, choices, expiry and opaque session ID.
+Generic interactive and invisible provider tasks remain unsupported. The
+disposable fixture exercises actual pyLoad resumption and WebDAV readback
+without reaching an external provider.

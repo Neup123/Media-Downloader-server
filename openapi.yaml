@@ -1410,6 +1410,10 @@ components:
         verification_id: { type: string, pattern: '^[0-9a-f]{32}$' }
         answer: { type: string, format: password, minLength: 1, maxLength: 128, writeOnly: true }
     PyloadManualTaskOut:
+      oneOf:
+        - $ref: '#/components/schemas/PyloadManualImageOut'
+        - $ref: '#/components/schemas/PyloadManualChoiceOut'
+    PyloadManualImageOut:
       type: object
       additionalProperties: false
       required: [verification_id, image_mime, image_base64, seconds_remaining]
@@ -1417,6 +1421,21 @@ components:
         verification_id: { type: string, pattern: '^[0-9a-f]{32}$' }
         image_mime: { type: string, enum: [image/png, image/jpeg] }
         image_base64: { type: string, minLength: 1, maxLength: 131072 }
+        seconds_remaining: { type: integer, minimum: 1, maximum: 3600 }
+    PyloadManualChoiceOut:
+      type: object
+      additionalProperties: false
+      required: [verification_id, kind, prompt, choices, seconds_remaining]
+      properties:
+        verification_id: { type: string, pattern: '^[0-9a-f]{32}$' }
+        kind: { type: string, const: interactive }
+        prompt: { type: string, minLength: 1, maxLength: 240 }
+        choices:
+          type: array
+          minItems: 2
+          maxItems: 6
+          uniqueItems: true
+          items: { type: string, minLength: 1, maxLength: 80 }
         seconds_remaining: { type: integer, minimum: 1, maximum: 3600 }
     PyloadManualAnswerOut:
       type: object

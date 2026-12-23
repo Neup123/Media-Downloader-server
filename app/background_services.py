@@ -76,6 +76,7 @@ class PyloadManualTask:
     task_id: int = field(repr=False)
     token: str = field(repr=False)
     deadline: float
+    choice_count: int | None = None
     consumed: bool = False
 
 
@@ -368,13 +369,13 @@ class BackgroundServices:
 
     async def read_pyload_manual_task(self, job_id, owner_id):
         """Internal candidate bridge; no public endpoint or native task identifiers."""
-        from app.adapters.pyload_candidate import read_manual_image
+        from app.adapters.pyload_candidate import read_manual_task
         service = self.services["pyload"]
         async with service.lock:
             binding = self._owned_pyload_binding_locked(service, job_id, owner_id)
             if binding is None:
                 return None
-            task = await read_manual_image(api_url=self.settings.pyload_api_url,
+            task = await read_manual_task(api_url=self.settings.pyload_api_url,
                 api_key=self.settings.pyload_api_key,
                 identity=(binding.package_id, binding.file_id, binding.label))
             if self._owned_pyload_binding_locked(service, job_id, owner_id) is not binding or task is None:
@@ -396,10 +397,13 @@ class BackgroundServices:
             else:
                 previous = None
             if previous is None:
-                previous = PyloadManualTask(binding, task["task_id"], uuid4().hex, deadline)
+                options = task.get("choices")
+                previous = PyloadManualTask(binding, task["task_id"], uuid4().hex, deadline,
+                                            choice_count=len(options) if options else None)
                 service.pyload_manual_tasks[job_id] = previous
-            return {"verification_id": previous.token, "image_mime": task["image_mime"],
-                    "image_base64": task["image_base64"],
+            challenge = {key: value for key, value in task.items()
+                         if key not in {"task_id", "seconds_remaining"}}
+            return {**challenge, "verification_id": previous.token,
                     "seconds_remaining": max(0, int(previous.deadline - now))}
 
     async def pyload_wait_deadline(self, job_id, owner_id, *, was_waiting=False):
@@ -439,6 +443,7 @@ class BackgroundServices:
     async def answer_pyload_manual_task(self, job_id, owner_id, verification_id, answer):
         """One opaque human-response token, valid only for the current owned lease."""
         from app.adapters.pyload_candidate import submit_manual_answer, valid_manual_answer
+        from app.pyload_manual_choice import valid_choice_answer
         if not isinstance(verification_id, str) or not valid_manual_answer(answer):
             return False
         service = self.services["pyload"]
@@ -447,6 +452,8 @@ class BackgroundServices:
             task = service.pyload_manual_tasks.get(job_id)
             if (binding is None or task is None or task.binding is not binding
                     or task.token != verification_id or task.consumed or task.deadline <= time.monotonic()):
+                return False
+            if task.choice_count is not None and not valid_choice_answer(answer, task.choice_count):
                 return False
             # A failed or ambiguous acknowledgement is never retried blindly.
             task.consumed = True

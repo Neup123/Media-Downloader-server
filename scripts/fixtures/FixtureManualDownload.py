@@ -31,8 +31,16 @@ class FixtureManualDownload(DefaultPlugin):
         # Immediate challenge: do not wait for the worker's first queue poll.
         # The real trusted gateway must already have attached in the collector.
         assert self.pyload.is_client_connected(), "Manual client was not attached before queueing"
-        image = base64.b64decode("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+aA3sAAAAASUVORK5CYII=")
-        answer = self.captcha.decrypt_image(image, "png", "textual", False, 60)
-        if answer != "fixture-manual-answer":
+        if Path(__file__).with_name("owned-interactive-fixture").is_file():
+            answer = self.captcha.decrypt_interactive({"core_owned_choice_v1": {
+                "prompt": "Choose the second fixture label.",
+                "choices": ["First label", "Second label"],
+            }}, 60)
+            expected = "2"
+        else:
+            image = base64.b64decode("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+aA3sAAAAASUVORK5CYII=")
+            answer = self.captcha.decrypt_image(image, "png", "textual", False, 60)
+            expected = "fixture-manual-answer"
+        if answer != expected:
             self.fail("Synthetic fixture answer did not match")
         super().process(pyfile)
